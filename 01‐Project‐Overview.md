@@ -1,6 +1,8 @@
 <html>
 <body>
 <!--StartFragment--><html><head></head><body><h1>Project Overview</h1>
+<h2>Overview</h2>
+<p>This document establishes the foundation of the Greenwashing Detector project. It defines the problem being addressed, the users the product serves, and the core value it delivers. All subsequent design and technical decisions in this wiki trace back to the goals outlined here.</p>
 <h2>Basic Information</h2>
 
 Field | Details
