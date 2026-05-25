@@ -4,6 +4,8 @@
 <blockquote>
 <p>ImagineHack 2026 · A Sustainable Tomorrow · Taylor's University · 19–21 June 2026</p>
 </blockquote>
+<h2>Overview</h2>
+<p>This wiki serves as the single source of truth for the Greenwashing Detector project, covering everything from problem definition and requirements through to system design and AI implementation. It is intended for both internal team reference during development and external review by judges and stakeholders.</p>
 <hr>
 <h2>Team</h2>
 
@@ -19,26 +21,14 @@ Person C | Scraper + External Data + AI Analysis
 <blockquote>
 <p>See <code>README.md</code> in the project root for full setup instructions.</p>
 </blockquote>
-<pre><code class="language-bash"># Clone the repository
-git clone https://github.com/kong-pd/greenwashing-detector.git
-
-# Configure environment variables
+<pre><code class="language-bash">git clone https://github.com/kong-pd/greenwashing-detector.git
 cp .env.example .env
-
-# Start backend
 cd backend &amp;&amp; pip install -r requirements.txt &amp;&amp; uvicorn main:app --reload --port 8000
-
-# Start analysis service
 cd analysis &amp;&amp; uvicorn main:app --reload --port 8001
-
-# Start frontend
 cd frontend &amp;&amp; npm install &amp;&amp; npm run dev
 </code></pre>
 <hr>
 <h2>Pre-Demo Checklist</h2>
-<blockquote>
-<p>Verify each item the day before the competition.</p>
-</blockquote>
 <ul>
 <li>[ ] Vercel frontend deployed and publicly accessible</li>
 <li>[ ] Railway backend deployed and API responding</li>
