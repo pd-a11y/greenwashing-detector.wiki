@@ -1,6 +1,8 @@
 <html>
 <body>
 <!--StartFragment--><html><head></head><body><h1>Functional Requirements</h1>
+<h2>Overview</h2>
+<p>This document defines the functional scope of the Greenwashing Detector. Features are categorised by priority to reflect realistic delivery within a 48-hour hackathon timeline, ensuring the core demo remains deliverable regardless of time constraints. The Must Have tier represents the non-negotiable minimum; Should Have and Could Have items are pursued only once the core is stable.</p>
 <h2>Priority Levels</h2>
 
 Label | Meaning
