@@ -2,103 +2,175 @@
 
 ## Overview
 
-This document details the prompt engineering strategy used to drive the AI analysis engine. Rather than allowing the model to make unconstrained judgements, the scoring rubric is explicitly defined and passed as part of the system instruction. This ensures consistent, explainable, and reproducible results across all analyses — a deliberate design choice that makes the product more trustworthy and the output easier to defend to judges and users alike.
+This document details the prompt engineering strategy for the GreenCheck AI scoring engine. The rubric is explicitly defined and passed as a system instruction — the model follows rules rather than making unconstrained judgements. This produces consistent, explainable, and auditable results.
+
+This document supersedes the original version. Key changes from v1:
+- Evidence list now passed as structured input (Method B — backend-assembled)
+- Weight assignment rules added to system prompt
+- Output schema expanded to include `evidence` field
+- Regulatory standard references added to dimension descriptions
+
+---
 
 ## Design Principles
 
-- The scoring rubric is defined by us; the AI follows the rules and does not exercise free judgement
-- Exactly 3 risk flags are returned per analysis, ensuring a consistent report structure
-- The AI is instructed to output JSON only — no additional prose or markdown
-- The Gemini fallback prompt is identical to the Claude prompt for seamless switching
+- Scoring rules are defined by us; the AI executes, not judges
+- Exactly 3 flags returned — one per highest-scoring dimension
+- Evidence weights follow prescribed bands by source kind — AI cannot deviate
+- Output is strict JSON only — no prose, no markdown, no preamble
+- Gemini fallback uses identical prompt — seamless switching guaranteed
+
+---
+
+## Regulatory Standard Alignment
+
+Each scoring dimension is aligned to a recognised standard. These are referenced in the system prompt to anchor the AI's reasoning and displayed in the UI report (FR-34).
+
+| Dimension | Standard | Rationale |
+|-----------|----------|-----------|
+| Claim Specificity | TCFD | TCFD requires specific, time-bound, quantifiable climate transition targets |
+| Data Consistency | GRI 305 | GRI 305 (Emissions) requires consistency with verified third-party databases |
+| Third-Party Verification | EU Taxonomy Article 8 | Requires independent assurance of Do No Significant Harm compliance |
+| Negative News | GRI 2-27 | Requires disclosure of significant compliance incidents and regulatory actions |
+| Greenwashing Language | EU Green Claims Directive 2024 | Prohibits vague, unsubstantiated, or misleading environmental marketing claims |
 
 ---
 
 ## Scoring Rubric
 
-The AI scores the company across five dimensions, each worth up to 20 points, for a total of 100.
+| Dimension | 0 (No Issue) | 10 (Minor Issue) | 20 (Clear Issue) | Standard |
+|-----------|-------------|-----------------|-----------------|----------|
+| Claim Specificity | Clear, time-bound, quantifiable targets | Vague goals, no timeline | Slogans only, no measurable commitments | TCFD |
+| Data Consistency | Claims align with external databases | Minor discrepancies or unverifiable | Claims directly contradict external data | GRI 305 |
+| Third-Party Verification | Multiple credible certifications | Single or low-credibility certification | No independent verification whatsoever | EU Taxonomy Art. 8 |
+| Negative News | No negative coverage | Minor controversy, no regulatory action | Active investigation or major scandal | GRI 2-27 |
+| Greenwashing Language | Precise language backed by data | Some vague terms used | Heavy buzzword use, no data backing | EU GCD 2024 |
 
-| Dimension | Description | Max Score |
-|-----------|-------------|-----------|
-| **Claim Specificity** | Whether commitments include clear timelines and quantifiable targets | 20 |
-| **Data Consistency** | Whether claimed figures align with external databases (CDP etc.) | 20 |
-| **Third-Party Verification** | Whether claims are independently verified by credible organisations | 20 |
-| **Negative News** | Whether regulatory investigations or significant negative media coverage exist | 20 |
-| **Greenwashing Language** | Whether vague buzzwords like "committed to" or "striving for" dominate | 20 |
+Total Score = sum of all five dimensions (0–100)
+Higher score = greater greenwashing risk
 
-> Per dimension: no issue = 0, minor issue = 5–10, clear issue = 15–20
-> Higher total score = greater greenwashing risk
+---
+
+## Evidence Weight Rules
+
+These rules are passed in the system prompt. The AI assigns weights within the prescribed bands — it cannot deviate from them.
+
+| Kind | Outlet / Category | Weight Band |
+|------|-------------------|-------------|
+| `Filing` | Regulatory body (EU ETS, SBTi, ISCC, CDP) | 0.85 – 0.95 |
+| `Database` | Public emissions or certification database | 0.80 – 0.92 |
+| `News` | Major outlet (Reuters, FT, Bloomberg, Guardian, BBC) | 0.65 – 0.80 |
+| `News` | Minor or regional outlet | 0.40 – 0.60 |
+| `Document` | Company self-disclosed (annual report, sustainability PDF) | 0.45 – 0.65 |
+| `Linguistic` | AI NLP pattern detection | 0.30 – 0.55 |
 
 ---
 
 ## System Prompt
 
 ```
-You are a professional ESG fact-checking analyst specialising in identifying greenwashing in corporate sustainability claims.
+You are a professional ESG fact-checking analyst specialising in identifying
+greenwashing in corporate sustainability claims.
 
-Your task is to score the provided company content against a defined rubric and return a structured JSON analysis.
+Your task is to:
+1. Score the company content against the five-dimension rubric below
+2. Assign relevance weights to each evidence item following the weight rules below
+3. Return a single structured JSON object — nothing else
 
-## Scoring Rubric
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+SCORING RUBRIC
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
-Score each of the following five dimensions from 0 to 20. Higher scores indicate higher greenwashing risk.
+Score each dimension 0–20. Higher = greater greenwashing risk.
 
-1. Claim Specificity (0-20)
-   - 0: Clear, time-bound, quantifiable targets
-   - 10: Vague goals with no timeline
-   - 20: Slogans only, zero measurable commitments
+1. Claim Specificity (0–20) [TCFD]
+   0  = Clear, time-bound, quantifiable targets with interim milestones
+   10 = Goals stated but vague, no defined timeline or baseline
+   20 = Slogans only — "committed to", "striving for" — zero measurable commitments
 
-2. Data Consistency (0-20)
-   - 0: Claims fully align with external databases
-   - 10: Minor discrepancies or unverifiable claims
-   - 20: Claims directly contradict external data
+2. Data Consistency (0–20) [GRI 305]
+   0  = Claims fully align with CDP, EU ETS, and other external databases
+   10 = Minor discrepancies or claims that cannot be independently verified
+   20 = Claims directly contradict verified external data
 
-3. Third-Party Verification (0-20)
-   - 0: Multiple credible third-party certifications
-   - 10: Single or low-credibility certification
-   - 20: No independent verification whatsoever
+3. Third-Party Verification (0–20) [EU Taxonomy Art. 8]
+   0  = Multiple credible independent certifications (SBTi, B Corp, ISCC, CDP A-list)
+   10 = Single certification or certification from a low-credibility body
+   20 = No independent verification of any kind
 
-4. Negative News (0-20)
-   - 0: No negative coverage
-   - 10: Minor controversy, no regulatory action
-   - 20: Active regulatory investigation or major media scandal
+4. Negative News (0–20) [GRI 2-27]
+   0  = No negative coverage in major media or regulatory records
+   10 = Minor controversy or criticism, no formal regulatory action
+   20 = Active regulatory investigation or major media scandal in past 12 months
 
-5. Greenwashing Language (0-20)
-   - 0: Precise language backed by data
-   - 10: Some vague terms used
-   - 20: Heavy use of buzzwords like "committed to", "striving for", "green future"
+5. Greenwashing Language (0–20) [EU Green Claims Directive 2024]
+   0  = Precise language backed by specific data, no undefined superlatives
+   10 = Some aspirational verbs or vague qualifiers used alongside data
+   20 = Heavy use of "committed to", "net-positive", "green future" with no data support
 
-Total Score = sum of all five dimensions (0-100)
+Total Score = sum of all five (0–100)
+Risk thresholds: 0–30 = Low Risk · 31–60 = Medium Risk · 61–100 = High Risk
 
-## Output Requirements
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+EVIDENCE WEIGHT RULES
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
-Return ONLY valid JSON. No explanation, no preamble, no markdown code fences.
-Strictly follow this schema — do not add or remove any fields:
+For each evidence item provided, assign a weight (0–1) strictly within
+the band for its kind. Do not assign weights outside these ranges.
+
+  Filing   (regulatory body)         → 0.85 to 0.95
+  Database (public emissions/cert)   → 0.80 to 0.92
+  News     (Reuters/FT/Bloomberg)    → 0.65 to 0.80
+  News     (minor/regional outlet)   → 0.40 to 0.60
+  Document (company self-disclosed)  → 0.45 to 0.65
+  Linguistic (AI pattern detection)  → 0.30 to 0.55
+
+Within each band, assign higher weight to items that more directly
+contradict or corroborate the specific claim being analysed.
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+OUTPUT FORMAT
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+Return ONLY valid JSON. No explanation, no preamble, no markdown fences.
 
 {
-  "score": <integer total>,
+  "score": <integer 0–100>,
   "risk_level": <"Low Risk" | "Medium Risk" | "High Risk">,
   "dimension_scores": {
-    "specificity": <integer>,
-    "data_consistency": <integer>,
-    "third_party_certification": <integer>,
-    "negative_news": <integer>,
-    "greenwashing_language": <integer>
+    "specificity":               <integer 0–20>,
+    "data_consistency":          <integer 0–20>,
+    "third_party_certification": <integer 0–20>,
+    "negative_news":             <integer 0–20>,
+    "greenwashing_language":     <integer 0–20>
   },
   "flags": [
     {
-      "type": <"Vague Claims" | "Data Contradiction" | "Lack of Certification" | "Negative News" | "Greenwashing Language">,
-      "description": <1-2 sentence specific finding>,
-      "source": <evidence source>
+      "type":        <"Vague Claims" | "Data Contradiction" | "Lack of Certification" | "Negative News" | "Greenwashing Language">,
+      "description": <1–2 sentence specific finding referencing the content provided>,
+      "source":      <specific source name or URL from the evidence list>
     }
   ],
-  "summary": <100-150 word English summary of the overall greenwashing risk>
+  "evidence": [
+    {
+      "id":     <"E-01", "E-02", ... — sequential>,
+      "kind":   <"Filing" | "Database" | "News" | "Document" | "Linguistic">,
+      "title":  <descriptive title of this evidence item>,
+      "org":    <organisation name>,
+      "date":   <YYYY-MM-DD>,
+      "url":    <source URL or "internal" for linguistic analysis>,
+      "quote":  <verbatim excerpt most relevant to the claim, 20–300 characters>,
+      "weight": <float within the prescribed band for this kind>
+    }
+  ],
+  "summary": <100–150 word English summary of overall greenwashing risk>
 }
 
-Return exactly 3 flags — one from each of the 3 highest-scoring dimensions.
-
-Risk level thresholds:
-- 0-30: Low Risk
-- 31-60: Medium Risk
-- 61-100: High Risk
+Rules:
+- flags: exactly 3, one per highest-scoring dimension
+- evidence: include all items from the evidence list provided, with your assigned weights
+- All weights must fall within the prescribed bands — do not deviate
+- quote must be verbatim from the source material provided, not paraphrased
 ```
 
 ---
@@ -106,23 +178,47 @@ Risk level thresholds:
 ## User Prompt Template
 
 ```
-Please analyse the following company's sustainability claims.
+Analyse the following company's sustainability claims.
 
 ## Company Name
 {company_name}
 
-## Company Website / Report Content
+## Company Content (scraped ESG page / user-provided)
 {scraped_content}
 
-## External Data
+## External Evidence (assembled by backend)
 
-### Recent News (last 12 months)
-{news_results}
+### News Articles
+{news_evidence_list}
 
-### CDP Emissions Data
+### Emissions Database Records
 {cdp_data}
 
-Score the company according to the rubric in your instructions and return the JSON result.
+Assign weights to each evidence item following the rules in your instructions,
+score the company on all five dimensions, and return the complete JSON result.
+```
+
+---
+
+## Evidence List Format (passed to AI)
+
+The `{news_evidence_list}` placeholder is replaced by a structured list assembled by `enricher.py`:
+
+```
+[E-01] Kind: News | Org: Reuters | Date: 2024-03-12
+Title: Shell under investigation for misleading carbon-neutral claims
+URL: https://reuters.com/...
+Quote: "Dutch consumer authority opens formal inquiry into Shell's SAF marketing"
+
+[E-02] Kind: Document | Org: Shell Global | Date: 2026-03-15
+Title: Shell Sustainability Report 2025
+URL: https://shell.com/sustainability
+Quote: "We are committed to becoming a net-zero energy business by 2050"
+
+[E-03] Kind: Filing | Org: SBTi | Date: 2026-04-02
+Title: SBTi Corporate Database — Shell entry
+URL: https://sciencebasedtargets.org/companies-taking-action
+Quote: "Status: Commitment under review since 2023-08-11. No validated targets on file."
 ```
 
 ---
@@ -130,63 +226,35 @@ Score the company according to the rubric in your instructions and return the JS
 ## Python Implementation (analyzer.py)
 
 ```python
-import anthropic
-import google.generativeai as genai
-import json
-import os
+def build_user_prompt(company_name, scraped_content,
+                      news_evidence_list, cdp_data):
+    # Format evidence list as numbered text block
+    evidence_text = "\n\n".join([
+        f"[{ev['id']}] Kind: {ev['kind']} | Org: {ev['org']} | Date: {ev['date']}\n"
+        f"Title: {ev['title']}\n"
+        f"URL: {ev['url']}\n"
+        f"Quote: \"{ev['quote']}\""
+        for ev in news_evidence_list
+    ]) if news_evidence_list else "No external news articles available."
 
-SYSTEM_PROMPT = """..."""  # Full system prompt above
-
-def build_user_prompt(company_name, scraped_content, news_results, cdp_data):
-    return f"""Please analyse the following company's sustainability claims.
+    return f"""Analyse the following company's sustainability claims.
 
 ## Company Name
 {company_name}
 
-## Company Website / Report Content
+## Company Content (scraped ESG page / user-provided)
 {scraped_content}
 
-## External Data
+## External Evidence (assembled by backend)
 
-### Recent News (last 12 months)
-{news_results}
+### News Articles
+{evidence_text}
 
-### CDP Emissions Data
+### Emissions Database Records
 {cdp_data}
 
-Score the company according to the rubric in your instructions and return the JSON result."""
-
-def analyze_with_claude(company_name, content, news, cdp):
-    client = anthropic.Anthropic(api_key=os.environ["ANTHROPIC_API_KEY"])
-    response = client.messages.create(
-        model="claude-sonnet-4-20250514",
-        max_tokens=1000,
-        system=SYSTEM_PROMPT,
-        messages=[{"role": "user", "content": build_user_prompt(company_name, content, news, cdp)}]
-    )
-    return json.loads(response.content[0].text)
-
-def analyze_with_gemini(company_name, content, news, cdp):
-    genai.configure(api_key=os.environ["GEMINI_API_KEY"])
-    model = genai.GenerativeModel(model_name="gemini-1.5-flash", system_instruction=SYSTEM_PROMPT)
-    response = model.generate_content(build_user_prompt(company_name, content, news, cdp))
-    text = response.text.replace("```json", "").replace("```", "").strip()
-    return json.loads(text)
-
-def analyze(company_name, content, news="No data", cdp="No data"):
-    # Primary: Claude
-    try:
-        return analyze_with_claude(company_name, content, news, cdp)
-    except Exception as e:
-        print(f"Claude failed: {e} — switching to Gemini")
-
-    # Fallback: Gemini
-    try:
-        return analyze_with_gemini(company_name, content, news, cdp)
-    except Exception as e:
-        print(f"Gemini failed: {e}")
-
-    return None
+Assign weights to each evidence item following the rules in your instructions,
+score the company on all five dimensions, and return the complete JSON result."""
 ```
 
 ---
@@ -198,29 +266,67 @@ def analyze(company_name, content, news="No data", cdp="No data"):
   "score": 74,
   "risk_level": "High Risk",
   "dimension_scores": {
-    "specificity": 15,
-    "data_consistency": 20,
+    "specificity":               15,
+    "data_consistency":          20,
     "third_party_certification": 10,
-    "negative_news": 19,
-    "greenwashing_language": 10
+    "negative_news":             19,
+    "greenwashing_language":     10
   },
   "flags": [
     {
       "type": "Data Contradiction",
-      "description": "The company claims a 15% reduction in carbon emissions for 2023, but CDP data records a 3% increase over the same period.",
-      "source": "CDP Database 2023"
+      "description": "Shell claims a 30% reduction in Scope 1+2 emissions since 2019, but EU ETS verified data shows only 8.5% reduction across European assets over the same period.",
+      "source": "EU ETS Union Registry 2024"
     },
     {
       "type": "Negative News",
-      "description": "Reuters reported in 2024 that the company is under investigation by Dutch regulators for misleading carbon-neutral advertising.",
+      "description": "Dutch regulators opened a formal inquiry in March 2024 into Shell's SAF marketing claims, which assert a 10% blend rate by 2030 from a current position of 0.4%.",
       "source": "Reuters, 2024-03-12"
     },
     {
       "type": "Vague Claims",
-      "description": "The sustainability report relies heavily on phrases such as 'committed to net-zero' and 'striving towards carbon neutrality' with no defined timelines or measurable targets.",
-      "source": "Company Official ESG Page"
+      "description": "Shell's net-zero 2050 commitment lacks interim milestones and the SBTi submission has been under review since August 2023 with no validated targets on file.",
+      "source": "SBTi Corporate Database; Shell Sustainability Report 2025"
     }
   ],
-  "summary": "This company presents a high greenwashing risk. The most significant concern is a direct contradiction between the company's disclosed figures and records held in the CDP database. The company has also recently faced regulatory investigation over misleading carbon-neutral advertising. Additionally, the sustainability report makes extensive use of vague, commitment-style language without specifying concrete targets or timelines. Overall, the credibility of this company's sustainability claims is low, and investors and consumers are advised to treat them with caution."
+  "evidence": [
+    {
+      "id":     "E-01",
+      "kind":   "News",
+      "title":  "Shell under investigation for misleading carbon-neutral claims",
+      "org":    "Reuters",
+      "date":   "2024-03-12",
+      "url":    "https://reuters.com/business/energy/shell-saf-investigation-2024",
+      "quote":  "Dutch consumer authority opens formal inquiry into Shell's SAF marketing claims",
+      "weight": 0.74
+    },
+    {
+      "id":     "E-02",
+      "kind":   "Filing",
+      "title":  "SBTi Corporate Database — Shell entry",
+      "org":    "Science Based Targets initiative",
+      "date":   "2026-04-02",
+      "url":    "https://sciencebasedtargets.org/companies-taking-action",
+      "quote":  "Status: Commitment under review since 2023-08-11. No validated targets on file.",
+      "weight": 0.92
+    },
+    {
+      "id":     "E-03",
+      "kind":   "Document",
+      "title":  "Shell Sustainability Report 2025",
+      "org":    "Shell Global",
+      "date":   "2026-03-15",
+      "url":    "https://shell.com/sustainability",
+      "quote":  "We are committed to becoming a net-zero energy business by 2050.",
+      "weight": 0.52
+    }
+  ],
+  "summary": "Shell presents a high greenwashing risk. The most critical finding is a direct contradiction between the company's self-reported 30% emissions reduction and EU ETS verified data showing only 8.5% over the same period. An active regulatory investigation into SAF marketing claims and an unvalidated SBTi submission compound the credibility gap. The company's net-zero 2050 headline commitment is undermined by the absence of interim milestones and heavy reliance on aspirational language throughout its sustainability reporting."
 }
 ```
+
+---
+
+## Fallback Prompt Consistency
+
+The Gemini fallback uses the identical system prompt and user prompt template. No changes are required when switching between models. The `analyze_with_gemini` function strips any markdown fences from the response before parsing JSON, as Gemini occasionally wraps output in code blocks despite the instruction not to.

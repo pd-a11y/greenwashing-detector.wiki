@@ -1,10 +1,12 @@
-# Greenwashing Detector — Project Wiki
+# GreenCheck — Project Wiki
 
 > ImagineHack 2026 · A Sustainable Tomorrow · Taylor's University · 19–21 June 2026
 
+---
+
 ## Overview
 
-This wiki serves as the single source of truth for the Greenwashing Detector project, covering everything from problem definition and requirements through to system design and AI implementation. It is intended for both internal team reference during development and external review by judges and stakeholders.
+GreenCheck is an AI-powered ESG fact-checking engine that cross-references corporate sustainability claims against verified external data — emissions databases, regulatory records, and news — then produces a structured credibility report with an explainable risk score aligned to TCFD, GRI, EU Taxonomy, and the EU Green Claims Directive 2024.
 
 ---
 
@@ -22,17 +24,21 @@ This wiki serves as the single source of truth for the Greenwashing Detector pro
 
 ### 📋 Requirements
 - [[01-Project-Overview]] — Problem statement, target users, core value proposition
-- [[02-Functional-Requirements]] — Feature list with priority levels (Must / Should / Could)
-- [[03-Non-Functional-Requirements]] — Performance, reliability, security, and deployment requirements
-- [[04-User-Stories]] — Feature scenarios from the user's perspective with acceptance criteria
+- [[02-Functional-Requirements]] — Full feature list with MoSCoW priority (31 features across 6 epics)
+- [[03-Non-Functional-Requirements]] — Performance, reliability, security, fault tolerance, deployment
+- [[04-User-Stories]] — 20 user stories with acceptance criteria
 
 ### 🏗️ Design
 - [[05-API-Design]] — Endpoint list, request/response formats, polling logic
 - [[06-Database-Schema]] — Table structure, field definitions, pre-seeded data
 - [[07-System-Architecture]] — Service breakdown, request flow, directory structure, tech stack
 
-### 🤖 AI
-- [[08-Prompt-Design]] — Scoring rubric, system prompt, Python implementation, expected output
+### 🤖 AI & Evidence
+- [[08-Prompt-Design]] — Scoring rubric (TCFD/GRI/EU Taxonomy aligned), evidence weight rules, full system prompt, output schema
+- [[10-Evidence-Pipeline]] — Evidence lifecycle from NewsAPI → enricher → AI weight assignment → frontend
+
+### 🗺️ Scope
+- [[09-System-Scope]] — What is built, what is not, company name resolution behaviour, design decisions, demo acceptance criteria
 
 ---
 
@@ -40,27 +46,61 @@ This wiki serves as the single source of truth for the Greenwashing Detector pro
 
 | Layer | Technology |
 |-------|-----------|
-| Frontend | React + Vite + TailwindCSS |
+| Frontend | React + Vite |
 | Backend | Python + FastAPI |
 | Database | Supabase (PostgreSQL) |
 | Scraper | Playwright |
-| Primary AI Model | Claude Sonnet |
-| Fallback AI Model | Gemini 1.5 Flash |
+| Primary AI | Claude Sonnet |
+| Fallback AI | Gemini 1.5 Flash |
+| Evidence | NewsAPI |
 | Frontend Deployment | Vercel |
 | Backend Deployment | Railway |
 
 ---
 
+## Fault Tolerance Summary
+
+| Layer | Failure | Fallback |
+|-------|---------|---------|
+| Claude API | Unavailable / timeout | Auto-switch to Gemini |
+| Gemini API | Unavailable | Local cache (`local_cache.json`) |
+| Local cache | Company not found | Generic mock result |
+| NewsAPI | Rate limit / error | Empty evidence list; analysis continues |
+| Playwright scraper | Anti-bot / timeout | Manual input fallback |
+| Supabase | Connection error | Local cache for reads; in-memory for writes |
+
+---
+
 ## Quick Start
 
-> See `README.md` in the project root for full setup instructions.
-
 ```bash
+# 1. Clone
 git clone https://github.com/kong-pd/greenwashing-detector.git
+cd greenwashing-detector
+
+# 2. Environment
 cp .env.example .env
-cd backend && pip install -r requirements.txt && uvicorn main:app --reload --port 8000
-cd analysis && uvicorn main:app --reload --port 8001
-cd frontend && npm install && npm run dev
+# Fill in: SUPABASE_URL, SUPABASE_ANON_KEY, ANTHROPIC_API_KEY,
+#          GEMINI_API_KEY, NEWS_API_KEY
+
+# 3. Database
+# Paste database/schema.sql into Supabase SQL Editor and run
+
+# 4. Backend
+cd backend
+pip install -r ../requirements.txt
+uvicorn main:app --reload --port 8000
+
+# 5. Analysis service (new terminal)
+cd analysis
+playwright install chromium
+uvicorn main:app --reload --port 8001
+
+# 6. Frontend (new terminal)
+cd frontend
+npm install
+npm run dev
+# Visit http://localhost:5173
 ```
 
 ---
@@ -68,15 +108,15 @@ cd frontend && npm install && npm run dev
 ## Pre-Demo Checklist
 
 - [ ] Vercel frontend deployed and publicly accessible
-- [ ] Railway backend deployed and API responding
-- [ ] Supabase database connected
-- [ ] Claude API key valid
-- [ ] Gemini API key valid (fallback)
-- [ ] NewsAPI key valid
-- [ ] Pre-cached results: Shell, H&M, Patagonia, Tesla
-- [ ] Manual input fallback flow tested
-- [ ] Mock mode (`USE_MOCK=true`) tested
-- [ ] PDF export tested
+- [ ] Railway backend (port 8000) deployed and responding
+- [ ] Railway analysis service (port 8001) deployed and responding
+- [ ] Supabase tables created via `database/schema.sql`
+- [ ] All API keys valid: Claude, Gemini, NewsAPI, Supabase
+- [ ] Local cache (`analysis/local_cache.json`) present with Shell, H&M, Patagonia, Tesla, BP
+- [ ] Mock mode tested: `USE_MOCK=true` produces complete report
+- [ ] Supabase fallback tested: disable DB, confirm Shell still returns from local cache
+- [ ] PDF export renders clean print layout
+- [ ] Command Palette (⌘K) opens and returns results
 
 ---
 
