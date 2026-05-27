@@ -2,11 +2,56 @@
 
 ## Overview
 
-This document describes how the Greenwashing Detector is structured, how its components interact, and why key technical decisions were made. The system is split into two services — a web-service handling the API and frontend, and an analysis-service responsible for scraping and AI processing — allowing the team to develop and deploy each independently while keeping overall complexity manageable within a hackathon timeline.
+This document describes how GreenCheck is structured, how its components interact, and why key technical decisions were made. The system is split into two services — a web-service handling the API and frontend, and an analysis-service responsible for scraping and AI processing — allowing the team to develop and deploy each independently while keeping overall complexity manageable within a hackathon timeline.
 
-## Overview
+The system follows a **modular dual-service architecture**. Two services communicate internally over HTTP and are deployed independently on Railway, presenting a microservice-like structure externally.
 
-The system follows a **modular dual-service architecture**. Two services communicate internally over HTTP and are deployed on the same machine, presenting a microservice-like structure externally.
+---
+
+## System Context (C4 Level 1)
+
+Three user roles interact with GreenCheck. Three external systems supply the data that makes analysis possible.
+
+```
+┌─────────────────┐   ┌─────────────────┐   ┌─────────────────┐
+│   ESG Investor  │   │   Journalist    │   │   Regulator     │
+│ Evaluates claim │   │ Fact-checks     │   │ Surfaces        │
+│ credibility     │   │ with evidence   │   │ violations      │
+└────────┬────────┘   └────────┬────────┘   └────────┬────────┘
+         │                     │                     │
+         └─────────────────────┼─────────────────────┘
+                               │
+                    ┌──────────▼──────────┐
+                    │      GreenCheck     │
+                    │  [Software System]  │
+                    │                     │
+                    │ AI-powered ESG      │
+                    │ fact-checking       │
+                    │ engine              │
+                    └──┬──────┬──────┬───┘
+                       │      │      │
+             ┌─────────┘  ┌───┘  ┌───┘
+             ▼            ▼      ▼
+     ┌──────────────┐  ┌──────────────┐  ┌──────────────┐
+     │ Anthropic    │  │ Google       │  │ NewsAPI      │
+     │ Claude API   │  │ Gemini API   │  │              │
+     │ Primary AI   │  │ Fallback AI  │  │ ESG news     │
+     │ [External]   │  │ [External]   │  │ [External]   │
+     └──────────────┘  └──────────────┘  └──────────────┘
+                    │
+                    ▼
+             ┌──────────────┐
+             │   Supabase   │
+             │ PostgreSQL   │
+             │ [External]   │
+             └──────────────┘
+```
+
+Arrows: solid = active relationship · dashed = fallback / planned
+
+---
+
+## Service Structure
 
 ```
 ┌─────────────────────────────────────────────────────┐
@@ -14,29 +59,33 @@ The system follows a **modular dual-service architecture**. Two services communi
 └─────────────────────┬───────────────────────────────┘
                       │ HTTPS
 ┌─────────────────────▼───────────────────────────────┐
-│                  web-service                         │
+│               Frontend · :5173 · Vercel              │
+│            React + Vite · custom CSS                 │
+└─────────────────────┬───────────────────────────────┘
+                      │ API calls
+┌─────────────────────▼───────────────────────────────┐
+│           web-service · :8000 · Railway              │
 │                                                      │
-│   React (Vite)              FastAPI                  │
-│   ├── Home page             ├── POST /api/analyze    │
-│   ├── Loading page          ├── GET  /api/report/:id │
-│   ├── Report page           ├── GET  /api/report/:id/pdf
-│   └── Fallback page         └── GET  /api/history    │
-│                                   │                  │
-└───────────────────────────────────┼──────────────────┘
-                                    │ HTTP (internal)
-┌───────────────────────────────────▼──────────────────┐
-│                 analysis-service                      │
+│  Routes                DB Module        PDF          │
+│  /api/analyze          supabase.py      Generator    │
+│  /api/report/:id     + local cache      WeasyPrint   │
+│  /api/history          fallback                      │
+└─────────────────────┬───────────────────────────────┘
+                      │ HTTP (internal)
+┌─────────────────────▼───────────────────────────────┐
+│         analysis-service · :8001 · Railway           │
 │                                                      │
-│   ├── scraper.py      Scrapes company ESG pages/PDFs │
-│   ├── enricher.py     Queries NewsAPI + CDP data     │
-│   └── analyzer.py     Calls AI API, returns scores   │
-│                                                      │
-└──────────────────────────────────────────────────────┘
-                      │
-        ┌─────────────┼──────────────┐
-        ▼             ▼              ▼
-   Supabase       Claude API     Gemini API
-  (PostgreSQL)    (Primary)      (Fallback)
+│  Scraper          Enricher            Analyzer       │
+│  Playwright       NewsAPI →           5-dim scoring  │
+│  Google search    evidence + weights  TCFD·GRI·EU GCD│
+└──────┬────────────────────┬───────────┬─────────────┘
+       │                    │           │
+       ▼                    ▼           ▼
+  ┌──────────┐    ┌──────────────┐  ┌──────────────────────┐
+  │ Supabase │    │   NewsAPI    │  │ ① Claude Sonnet      │
+  │ + local  │    │              │  │ ② Gemini 2.5 Fl Lite │
+  │ cache    │    │              │  │    (fallback)        │
+  └──────────┘    └──────────────┘  └──────────────────────┘
 ```
 
 ---
@@ -47,7 +96,7 @@ The system follows a **modular dual-service architecture**. Two services communi
 
 | Module | Technology | Responsibility |
 |--------|-----------|----------------|
-| Frontend | React + Vite + TailwindCSS | User interface, polling report status, rendering results |
+| Frontend | React + Vite + custom CSS | User interface, polling report status, rendering results |
 | API Layer | FastAPI | Receives frontend requests, writes to database, calls analysis-service |
 | PDF Generation | WeasyPrint | Renders reports as downloadable PDFs |
 | Database | Supabase Python SDK | Reads and writes analysis_jobs, analysis_flags, cached_companies |
@@ -56,9 +105,9 @@ The system follows a **modular dual-service architecture**. Two services communi
 
 | Module | Technology | Responsibility |
 |--------|-----------|----------------|
-| scraper.py | Playwright | Scrapes target company's ESG web pages |
-| enricher.py | NewsAPI + CDP CSV | Queries related news and public emissions data |
-| analyzer.py | Anthropic SDK + Google Generative AI | Cross-references content, generates scores and risk flags |
+| scraper.py | Playwright | Scrapes target company's ESG web pages via Google search |
+| enricher.py | NewsAPI | Queries ESG-related news; produces structured evidence objects |
+| analyzer.py | Anthropic SDK + Google Generative AI | Cross-references content against rubric; returns scored JSON |
 
 ---
 
@@ -70,19 +119,25 @@ The system follows a **modular dual-service architecture**. Two services communi
 2. Frontend → POST /api/analyze { company_name: "Shell" }
 
 3. web-service:
-   a. Generates a job_id (UUID)
-   b. Writes status: "processing" to analysis_jobs
-   c. Asynchronously triggers analysis-service
-   d. Immediately returns { job_id, status: "processing" }
+   a. Checks local_cache.json and Supabase for cached result
+   b. Cache hit → return result immediately (skip steps 4–5)
+   c. Cache miss → generate job_id, write status: "processing" to DB
+   d. Trigger analysis-service asynchronously
+   e. Return { job_id, status: "processing" }
 
 4. Frontend polls GET /api/report/{job_id} every 3 seconds
 
 5. analysis-service executes in sequence:
-   a. scraper.py  → Scrapes content (marks fail_reason on failure)
-   b. enricher.py → Appends news and emissions data
-   c. analyzer.py → Calls Claude API
-                    → Falls back to Gemini if Claude fails
-   d. Writes result back to analysis_jobs and analysis_flags
+   a. scraper.py   → Scrapes content
+                      → Fail: marks fail_reason as scraping_blocked
+                        or scraping_not_found; triggers FR-04 fallback
+   b. enricher.py  → Fetches NewsAPI evidence (real articles for the
+                      searched company name; max 5 items)
+   c. analyzer.py  → Calls Claude API (primary)
+                    → Falls back to Gemini 2.5 Flash Lite if Claude fails
+                    → Falls back to local_cache.json if both AIs fail
+                    → Falls back to generic mock as last resort
+   d. Writes result to analysis_jobs and analysis_flags
    e. Updates status: "completed"
 
 6. Frontend receives status: "completed" → Renders report page
@@ -92,85 +147,70 @@ The system follows a **modular dual-service architecture**. Two services communi
 
 ---
 
-## AI Analysis Module
-
-### Model Priority
+## AI Fallback Chain
 
 ```
-Claude Sonnet (primary)
-    ↓ Failure / Timeout (>30s)
-Gemini 1.5 Flash (fallback)
+① Claude Sonnet (primary)
+    ↓ Failure / Timeout (> 30s)
+② Gemini 2.5 Flash Lite (fallback)
     ↓ Failure
-Return status: "failed" → Frontend shows retry prompt
+③ local_cache.json (pre-computed results for 5 demo companies)
+    ↓ Company not in cache
+④ Generic mock result (USE_MOCK path)
 ```
 
-### Prompt Structure
-
-The content sent to the AI by `analyzer.py` consists of three parts:
-
-```
-[System Instruction]
-You are a professional ESG fact-checking analyst...
-(Full scoring rubric and JSON output schema)
-
-[Company Content]
-{Scraped ESG page content / user-provided content}
-
-[External Data]
-News summary: {NewsAPI results}
-Emissions data: {CDP data}
-
-[Output Format]
-{JSON schema definition}
-```
-
----
-
-## Fallback Mechanisms
-
-| Scenario | Trigger | Handling |
-|----------|---------|----------|
-| Scraping fails | Playwright encounters anti-bot protection or timeout | Mark `fail_reason`, frontend switches to manual input |
-| Primary AI fails | Claude API timeout or error | Automatically switch to Gemini API |
-| Fallback AI fails | Gemini API also unavailable | Return `status: failed`, prompt retry |
-| Cached company queried | Hit in `cached_companies` | Return cached result immediately, skip pipeline |
-| Mock mode active | `USE_MOCK=true` | Return pre-defined example data, skip all external calls |
+Each layer is transparent to the user. The UI continues normally regardless of which layer served the result.
 
 ---
 
 ## Project Directory Structure
 
 ```
-project-root/
+greenwashing-detector/
 │
 ├── frontend/                    # web-service frontend
-│   ├── src/
-│   │   ├── pages/
-│   │   │   ├── Home.jsx         # Search home page
-│   │   │   ├── Loading.jsx      # Analysis progress page
-│   │   │   ├── Report.jsx       # Report display page
-│   │   │   └── Fallback.jsx     # Manual input page
-│   │   ├── components/
-│   │   │   ├── ScoreGauge.jsx   # Risk score ring chart
-│   │   │   └── FlagCard.jsx     # Risk flag card
-│   │   └── api/
-│   │       └── client.js        # API calls and polling logic
-│   └── vite.config.js
+│   └── src/
+│       ├── App.jsx              # Main shell and routing
+│       ├── screens/
+│       │   ├── AnalysisScreen.jsx   # Live pipeline + manual fallback UI
+│       │   └── ReportScreen.jsx     # Credibility report + Evidence Drawer
+│       ├── components/
+│       │   ├── SharedComponents.jsx # Score dial, dimension bars, flag cards, evidence rows
+│       │   ├── TweaksPanel.jsx      # Runtime design customisation panel
+│       │   └── Interactions.jsx     # Command palette, toasts, notifications, settings
+│       ├── pages/               # Thin re-export stubs (legacy; to be removed)
+│       │   ├── Home.jsx
+│       │   ├── Loading.jsx
+│       │   ├── Report.jsx
+│       │   └── Fallback.jsx
+│       ├── data.js              # Petrovera Global demo portfolio (not used in search results)
+│       ├── toast.js             # Lightweight pub/sub toast system
+│       └── index.css            # Design tokens and global styles (custom CSS; no Tailwind)
 │
-├── backend/                     # web-service backend
-│   ├── main.py                  # FastAPI entry point
+├── backend/                     # web-service backend · :8000
+│   ├── main.py                  # FastAPI entry point + CORS
 │   ├── routes/
-│   │   └── analyze.py           # /api/analyze and related routes
+│   │   └── analyze.py           # /api/analyze, /api/report/:id, /api/history
 │   ├── db/
-│   │   └── supabase.py          # Database operations
+│   │   └── supabase.py          # DB operations with local cache fallback (NFR-09)
 │   └── pdf/
-│       └── generator.py         # PDF generation
+│       └── generator.py         # WeasyPrint PDF generation
 │
-├── analysis/                    # analysis-service
-│   ├── main.py                  # Service entry point
-│   ├── scraper.py               # Playwright scraper
-│   ├── enricher.py              # NewsAPI + CDP data queries
-│   └── analyzer.py              # AI scoring engine
+├── analysis/                    # analysis-service · :8001
+│   ├── main.py                  # FastAPI entry point + async job processor
+│   ├── scraper.py               # Playwright ESG page scraper
+│   ├── enricher.py              # NewsAPI evidence assembly
+│   ├── analyzer.py              # AI scoring engine (Claude → Gemini → cache → mock)
+│   └── local_cache.json         # Pre-computed results: Shell, H&M, Patagonia, Tesla, BP
+│
+├── database/
+│   ├── schema.sql               # Supabase table definitions (canonical)
+│   └── migration.sql            # v2 migration (add dimension_scores, severity columns)
+│
+├── docs/
+│   ├── greencheck-c4-context.drawio   # C4 Level 1 context diagram
+│   ├── greencheck-structure.drawio    # Service structure diagram
+│   └── greencheck-sequence.drawio     # Request flow sequence diagram
 │
 ├── .env.example
 ├── requirements.txt
@@ -184,11 +224,32 @@ project-root/
 | Layer | Technology | Rationale |
 |-------|-----------|-----------|
 | Frontend | React + Vite | Mature ecosystem, fast HMR, ideal for rapid development |
+| Styling | Custom CSS (design tokens) | Full control over design system; no Tailwind dependency |
 | Backend | FastAPI (Python) | Same language as scraper and AI SDKs; strong async support |
-| Database | Supabase | Zero-config, built-in REST API, free tier sufficient |
+| Database | Supabase (PostgreSQL) | Zero-config, built-in REST API, free tier sufficient |
 | Scraper | Playwright | Supports JS rendering, bypasses basic anti-bot measures |
 | Primary AI | Claude Sonnet | Strong analytical capability, stable structured output |
-| Fallback AI | Gemini 1.5 Flash | High free-tier quota, low-cost fallback option |
+| Fallback AI | Gemini 2.5 Flash Lite | High free-tier quota, low-cost fallback option |
 | PDF Generation | WeasyPrint | Native Python, no additional service required |
 | Frontend Deploy | Vercel | Free, automatic CI/CD, instant domain |
 | Backend Deploy | Railway | Free tier, Python support, simple deployment |
+
+---
+
+## Key Design Decisions
+
+### Why two separate services?
+
+Analysis jobs take 30–60 seconds. A synchronous API would time out. Separating concerns allows the web-service to return a job ID immediately while the analysis-service processes independently. Each service can be scaled, restarted, or replaced without affecting the other. This is an intentional architectural decision for long-term maintainability, not just hackathon scope.
+
+### Why keyword-based company resolution?
+
+A formal entity API (OpenCorporates, Refinitiv) requires registration, has rate limits, and adds a dependency that could fail on demo day. Keyword-based Google search is sufficient for the five demo companies and recovers gracefully via manual input if it fails. Formal entity resolution is the first post-hackathon engineering priority.
+
+### Why custom scoring rubric?
+
+Predictable, explainable, and auditable output. Aligning each dimension to a recognised standard (TCFD, GRI, EU Taxonomy) means that when a judge asks "why did Shell score 78?", the answer is specific and traceable. Free-form AI scoring cannot be audited this way.
+
+### Why Method B (backend-assembled evidence)?
+
+AI-generated citations risk hallucination. Backend-assembled evidence from NewsAPI returns real articles with real URLs that can be opened and verified. This is critical for a fact-checking product where source credibility is the core value proposition.

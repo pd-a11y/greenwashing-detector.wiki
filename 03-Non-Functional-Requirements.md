@@ -42,13 +42,13 @@ Given the high-stakes nature of a live demo, the system implements fault toleran
 ```
 Call Claude Sonnet API
     ↓ Failure / Timeout (> 30s)
-Call Gemini 1.5 Flash API
+Call Gemini 2.5 Flash Lite API
     ↓ Failure / Timeout
-Return status: "failed" → frontend shows timeout UI + retry button
+Proceed to Layer 2
 ```
 
 **Layer 2 — Pre-Cached Results**
-- Shell, H&M, Patagonia, and Tesla analysed and cached before demo day
+- Shell, H&M, Patagonia, Tesla, and BP analysed and cached before demo day
 - Cache hit returns result immediately, bypassing the entire analysis pipeline
 - Eliminates API dependency for the most likely demo companies
 
@@ -61,9 +61,10 @@ Return status: "failed" → frontend shows timeout UI + retry button
 
 | Scenario | Handling |
 |----------|----------|
-| Anti-bot protection encountered | Marked as `scraping_failed`; frontend automatically switches to manual input mode |
-| Network timeout | Same as above |
-| Empty page content | Same as above |
+| Anti-bot protection encountered | Marked as `scraping_blocked`; frontend shows "page found but inaccessible" banner and switches to manual input |
+| No ESG link found in search results | Marked as `scraping_not_found`; frontend shows "ESG page not found" banner and switches to manual input |
+| Network timeout | Treated as `scraping_blocked` |
+| Empty page content | Treated as `scraping_not_found` |
 
 ### Frontend Fault Tolerance
 
@@ -95,7 +96,7 @@ Return status: "failed" → frontend shows timeout UI + retry button
 | Component system | Shared UI components (`SharedComponents.jsx`) used across all screens to ensure visual consistency |
 | Environment configuration | `.env.example` lists all required variables with descriptions |
 | README | Local setup completable in under 10 minutes from a fresh clone |
-| Dead code | Unused stub files (`pages/`, old `api/client.js`) to be removed before final commit |
+| Dead code | `frontend/src/api/client.js` (legacy polling helper) to be removed before final commit |
 
 ---
 
@@ -119,7 +120,7 @@ Return status: "failed" → frontend shows timeout UI + retry button
 | Analysis step visibility | Live pipeline screen shows exactly which step is running and what queries are being made |
 | API status | Analysis screen shows "API unavailable · using demo data" if backend is unreachable |
 | Toast notifications | All background actions (PDF export, citation copy, re-analysis trigger) confirmed via toast |
-| Error classification | Scraping failures, analysis failures, and timeout failures produce distinct UI states |
+| Error classification | Scraping failures (`scraping_blocked` vs `scraping_not_found`), analysis failures, and timeout failures produce distinct UI states |
 
 ---
 
@@ -137,7 +138,6 @@ Observability   Live pipeline steps · toast confirmations · clear error states
 
 ---
 
-
 ## NFR-08 External API Resilience
 
 The system depends on multiple external APIs across the analysis pipeline. Each must have a defined failure mode that keeps the demo functional.
@@ -147,10 +147,10 @@ The system depends on multiple external APIs across the analysis pipeline. Each 
 | API | Used For | Failure Behaviour | Impact if Failed |
 |-----|---------|-------------------|-----------------|
 | Claude Sonnet | Primary AI scoring | Auto-switch to Gemini | None visible to user |
-| Gemini 1.5 Flash | Fallback AI scoring | Auto-switch to local cache | None visible to user |
+| Gemini 2.5 Flash Lite | Fallback AI scoring | Proceed to Layer 2 (pre-cached results) | None visible to user |
 | NewsAPI | Evidence enrichment | Return empty evidence list; analysis continues with scraped content only | Reduced evidence count in report |
 | Playwright / Google | ESG page scraping | Trigger manual input fallback (FR-04) | User prompted to paste content |
-| CDP Dataset | Emissions data enrichment | Return "CDP data not yet integrated"; analysis continues | CDP dimension may score lower |
+| CDP Dataset | Emissions data enrichment | Return stub string with no-penalty instruction; analysis continues | CDP section omitted from scoring context |
 | Supabase | Job storage and caching | See NFR-09 below | See NFR-09 below |
 
 ### NewsAPI Specific Failure Handling
@@ -224,7 +224,7 @@ The evidence pipeline (FR-32, FR-33) has its own quality requirements to ensure 
 | Requirement | Threshold |
 |-------------|-----------|
 | Minimum evidence items per report | 1 (analysis not blocked if 0, but flagged) |
-| Maximum evidence items returned | 10 (top 10 by weight) |
+| Maximum evidence items passed to AI | 5 (top 5 by NewsAPI relevancy score) |
 | Minimum quote length | 20 characters (empty or too-short quotes excluded) |
 | Maximum quote length | 300 characters (truncated with ellipsis if longer) |
 | Date format | ISO 8601 (YYYY-MM-DD) |
@@ -247,9 +247,9 @@ The evidence pipeline (FR-32, FR-33) has its own quality requirements to ensure 
 ## Updated NFR Summary
 
 ```
-Reliability     AI: 4-layer chain · Scraper: manual fallback · NewsAPI: empty list
-                Supabase: local cache for reads · in-memory for writes
-Evidence        Min 1 item · Max 10 items · Weights clamped to defined bands
+Reliability     AI: 3-layer chain · Scraper: manual fallback (2 distinct fail reasons)
+                NewsAPI: empty list · Supabase: local cache for reads · in-memory for writes
+Evidence        Min 1 item · Max 5 items · Weights clamped to defined bands
 Security        No change from base document
 Performance     No change from base document
 ```

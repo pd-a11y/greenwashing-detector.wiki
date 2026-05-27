@@ -4,11 +4,11 @@
 
 This document details the prompt engineering strategy for the GreenCheck AI scoring engine. The rubric is explicitly defined and passed as a system instruction — the model follows rules rather than making unconstrained judgements. This produces consistent, explainable, and auditable results.
 
-This document supersedes the original version. Key changes from v1:
-- Evidence list now passed as structured input (Method B — backend-assembled)
-- Weight assignment rules added to system prompt
-- Output schema expanded to include `evidence` field
-- Regulatory standard references added to dimension descriptions
+Key design choices:
+- Evidence list passed as structured input (Method B — backend-assembled, not AI-generated)
+- Weight assignment rules enforced in system prompt; backend clamps any out-of-band values
+- Output schema includes `evidence` array (AI assigns weights to backend-provided items) and `severity` on each flag
+- Gemini 2.5 Flash Lite fallback uses identical prompt — seamless switching guaranteed
 
 ---
 
@@ -16,7 +16,7 @@ This document supersedes the original version. Key changes from v1:
 
 - Scoring rules are defined by us; the AI executes, not judges
 - Exactly 3 flags returned — one per highest-scoring dimension
-- Evidence weights follow prescribed bands by source kind — AI cannot deviate
+- Evidence weights follow prescribed bands by source kind — AI cannot deviate; backend clamps as a safeguard
 - Output is strict JSON only — no prose, no markdown, no preamble
 - Gemini fallback uses identical prompt — seamless switching guaranteed
 
@@ -53,7 +53,7 @@ Higher score = greater greenwashing risk
 
 ## Evidence Weight Rules
 
-These rules are passed in the system prompt. The AI assigns weights within the prescribed bands — it cannot deviate from them.
+These rules are passed in the system prompt. The AI assigns weights within the prescribed bands — backend clamps any value that falls outside the range as a post-processing safeguard.
 
 | Kind | Outlet / Category | Weight Band |
 |------|-------------------|-------------|
@@ -63,6 +63,22 @@ These rules are passed in the system prompt. The AI assigns weights within the p
 | `News` | Minor or regional outlet | 0.40 – 0.60 |
 | `Document` | Company self-disclosed (annual report, sustainability PDF) | 0.45 – 0.65 |
 | `Linguistic` | AI NLP pattern detection | 0.30 – 0.55 |
+
+Within each band, the AI assigns higher weight to items that more directly contradict or corroborate the specific claim being analysed.
+
+---
+
+## CDP Data Handling
+
+CDP verified emissions data is currently a stub (post-hackathon integration). The stub string passed to the AI explicitly instructs the model not to penalise the Data Consistency dimension based on data absence alone:
+
+```
+"CDP verified emissions data for {company_name} is not available in this analysis.
+Score the Data Consistency dimension based only on the news evidence and scraped
+content provided above. Do not penalise or adjust the score due to CDP data absence alone."
+```
+
+This prevents the stub from systematically biasing `data_consistency` scores downward.
 
 ---
 
@@ -147,19 +163,20 @@ Return ONLY valid JSON. No explanation, no preamble, no markdown fences.
   "flags": [
     {
       "type":        <"Vague Claims" | "Data Contradiction" | "Lack of Certification" | "Negative News" | "Greenwashing Language">,
+      "severity":    <"high" | "medium" | "low">,
       "description": <1–2 sentence specific finding referencing the content provided>,
       "source":      <specific source name or URL from the evidence list>
     }
   ],
   "evidence": [
     {
-      "id":     <"E-01", "E-02", ... — sequential>,
-      "kind":   <"Filing" | "Database" | "News" | "Document" | "Linguistic">,
-      "title":  <descriptive title of this evidence item>,
-      "org":    <organisation name>,
-      "date":   <YYYY-MM-DD>,
-      "url":    <source URL or "internal" for linguistic analysis>,
-      "quote":  <verbatim excerpt most relevant to the claim, 20–300 characters>,
+      "id":     <copy from input evidence list>,
+      "kind":   <copy from input evidence list>,
+      "title":  <copy from input evidence list>,
+      "org":    <copy from input evidence list>,
+      "date":   <copy from input evidence list>,
+      "url":    <copy from input evidence list>,
+      "quote":  <copy from input evidence list>,
       "weight": <float within the prescribed band for this kind>
     }
   ],
@@ -168,9 +185,11 @@ Return ONLY valid JSON. No explanation, no preamble, no markdown fences.
 
 Rules:
 - flags: exactly 3, one per highest-scoring dimension
-- evidence: include all items from the evidence list provided, with your assigned weights
+- severity: "high" for Data Contradiction and Negative News · "medium" for Vague Claims
+  and Lack of Certification · "low" for Greenwashing Language unless score ≥ 14
+- evidence: include ALL items from the input evidence list with your assigned weights
 - All weights must fall within the prescribed bands — do not deviate
-- quote must be verbatim from the source material provided, not paraphrased
+- Do not add evidence items that were not in the input list
 ```
 
 ---
@@ -202,7 +221,7 @@ score the company on all five dimensions, and return the complete JSON result.
 
 ## Evidence List Format (passed to AI)
 
-The `{news_evidence_list}` placeholder is replaced by a structured list assembled by `enricher.py`:
+The `{news_evidence_list}` placeholder is replaced by a structured list assembled by `enricher.py`. Maximum 5 items (top 5 by NewsAPI relevancy score).
 
 ```
 [E-01] Kind: News | Org: Reuters | Date: 2024-03-12
@@ -223,42 +242,6 @@ Quote: "Status: Commitment under review since 2023-08-11. No validated targets o
 
 ---
 
-## Python Implementation (analyzer.py)
-
-```python
-def build_user_prompt(company_name, scraped_content,
-                      news_evidence_list, cdp_data):
-    # Format evidence list as numbered text block
-    evidence_text = "\n\n".join([
-        f"[{ev['id']}] Kind: {ev['kind']} | Org: {ev['org']} | Date: {ev['date']}\n"
-        f"Title: {ev['title']}\n"
-        f"URL: {ev['url']}\n"
-        f"Quote: \"{ev['quote']}\""
-        for ev in news_evidence_list
-    ]) if news_evidence_list else "No external news articles available."
-
-    return f"""Analyse the following company's sustainability claims.
-
-## Company Name
-{company_name}
-
-## Company Content (scraped ESG page / user-provided)
-{scraped_content}
-
-## External Evidence (assembled by backend)
-
-### News Articles
-{evidence_text}
-
-### Emissions Database Records
-{cdp_data}
-
-Assign weights to each evidence item following the rules in your instructions,
-score the company on all five dimensions, and return the complete JSON result."""
-```
-
----
-
 ## Expected Output Example
 
 ```json
@@ -275,16 +258,19 @@ score the company on all five dimensions, and return the complete JSON result.""
   "flags": [
     {
       "type": "Data Contradiction",
+      "severity": "high",
       "description": "Shell claims a 30% reduction in Scope 1+2 emissions since 2019, but EU ETS verified data shows only 8.5% reduction across European assets over the same period.",
       "source": "EU ETS Union Registry 2024"
     },
     {
       "type": "Negative News",
+      "severity": "high",
       "description": "Dutch regulators opened a formal inquiry in March 2024 into Shell's SAF marketing claims, which assert a 10% blend rate by 2030 from a current position of 0.4%.",
       "source": "Reuters, 2024-03-12"
     },
     {
       "type": "Vague Claims",
+      "severity": "medium",
       "description": "Shell's net-zero 2050 commitment lacks interim milestones and the SBTi submission has been under review since August 2023 with no validated targets on file.",
       "source": "SBTi Corporate Database; Shell Sustainability Report 2025"
     }
@@ -329,4 +315,4 @@ score the company on all five dimensions, and return the complete JSON result.""
 
 ## Fallback Prompt Consistency
 
-The Gemini fallback uses the identical system prompt and user prompt template. No changes are required when switching between models. The `analyze_with_gemini` function strips any markdown fences from the response before parsing JSON, as Gemini occasionally wraps output in code blocks despite the instruction not to.
+The Gemini 2.5 Flash Lite fallback uses the identical system prompt and user prompt template. No changes are required when switching between models. The `analyze_with_gemini` function strips any markdown fences from the response before parsing JSON, as Gemini occasionally wraps output in code blocks despite the instruction not to.

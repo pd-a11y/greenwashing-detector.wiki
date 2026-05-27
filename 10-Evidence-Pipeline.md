@@ -19,14 +19,14 @@ The evidence pipeline exists to ensure that every claim in a credibility report 
                     │                                  │
                     │  enricher.py                     │
                     │    ├── NewsAPI → news evidence    │
-                    │    └── CDP stub → db evidence     │
+                    │    └── CDP stub → db note         │
                     │                                  │
                     │  analyzer.py                     │
                     │    ├── [input]  scraped content   │
                     │    ├── [input]  evidence list     │
                     │    └── [output] scored JSON       │
                     │         ├── score                 │
-                    │         ├── flags                 │
+                    │         ├── flags + severity      │
                     │         ├── evidence + weights    │
                     │         └── summary               │
                     └─────────────────────────────────┘
@@ -57,12 +57,15 @@ The evidence pipeline exists to ensure that every claim in a credibility report 
 4. Navigate to that URL and extract full page text
 5. Truncate to first 3,000 characters to stay within token limits
 
-**Output:** `scraped_content` (string) or `None` on failure
+**Output:** `(scraped_content: str | None, fail_reason: str | None)`
 
 **Failure Handling:**
-- Anti-bot protection → return `None` → trigger manual input fallback
-- Network timeout → return `None` → trigger manual input fallback
-- Empty page → return `None` → trigger manual input fallback
+
+| Scenario | `fail_reason` returned | Frontend message |
+|----------|----------------------|-----------------|
+| No ESG link found in Google results | `scraping_not_found` | "We couldn't find an ESG page for [company]. Please paste content or provide a URL." |
+| Anti-bot protection / timeout accessing URL | `scraping_blocked` | "We found [company]'s page but couldn't access it. Please paste the content below." |
+| Empty page content | `scraping_not_found` | Same as not found |
 
 **Produced Evidence Kind:** `Document` (company self-disclosed content)
 
@@ -70,7 +73,7 @@ The evidence pipeline exists to ensure that every claim in a credibility report 
 
 ## Stage 2 — External Data Enrichment (`enricher.py`)
 
-`enricher.py` is responsible for assembling a structured evidence list from external APIs. It returns a list of evidence objects ready to be passed to the AI.
+`enricher.py` is responsible for assembling a structured evidence list from external APIs. It returns a list of evidence objects ready to be passed to the AI. All evidence is sourced using the **real company name** provided by the user — no substitution with demo or placeholder names is permitted.
 
 ### 2a — NewsAPI Enrichment
 
@@ -81,7 +84,7 @@ The evidence pipeline exists to ensure that every claim in a credibility report 
 q = "{company_name} greenwashing OR sustainability OR ESG"
 language = "en"
 sortBy = "relevancy"
-pageSize = 5
+pageSize = 10   (fetch 10, filter down to max 5 quality items)
 ```
 
 **For each article returned, construct an evidence object:**
@@ -89,13 +92,13 @@ pageSize = 5
 ```python
 {
     "id":     f"E-{str(idx + 1).zfill(2)}",
-    "kind":   classify_outlet(article["source"]["name"]),  # "News"
+    "kind":   "News",
     "title":  article["title"],
     "org":    article["source"]["name"],
     "date":   article["publishedAt"][:10],   # YYYY-MM-DD
     "url":    article["url"],
     "quote":  extract_quote(article),        # see below
-    "weight": None                           # assigned by AI
+    "weight": None                           # assigned by AI in Stage 3
 }
 ```
 
@@ -105,20 +108,11 @@ pageSize = 5
 3. Article title if neither is available
 4. Exclude item if none of the above yield ≥ 20 characters
 
+**Maximum evidence items:** 5 (top 5 by NewsAPI relevancy score after quality filtering)
+
 **Outlet Classification:**
 
-```python
-MAJOR_OUTLETS = {
-    "reuters", "financial times", "bloomberg", "the guardian",
-    "bbc news", "the new york times", "the washington post",
-    "associated press", "wall street journal", "ft"
-}
-
-def classify_outlet(outlet_name: str) -> str:
-    # All news articles share kind "News"
-    # Outlet tier is communicated to AI via the weight band rules
-    return "News"
-```
+All news articles share `kind: "News"`. The AI differentiates outlet tier within its weight assignment based on the `org` field name, guided by the weight band rules in the system prompt.
 
 **Failure Handling:**
 - `429 Too Many Requests` → wait 1 second, retry once → if still fails, return `[]`
@@ -130,18 +124,24 @@ def classify_outlet(outlet_name: str) -> str:
 
 ### 2b — CDP Data Enrichment
 
-**Current Status:** Stub — returns a placeholder string.
+**Current Status:** Stub — returns a no-penalty instruction string.
+
+**Current Output:**
+```python
+return (
+    f"CDP verified emissions data for {company_name} is not available in this analysis. "
+    f"Score the Data Consistency dimension based only on the news evidence and scraped "
+    f"content provided above. Do not penalise or adjust the score due to CDP data absence alone."
+)
+```
+
+This string explicitly instructs the AI not to bias the `data_consistency` score downward due to the stub's absence of real data.
 
 **Planned Implementation (post-hackathon):**
 - Query CDP public API or pre-downloaded CSV dataset
 - Match company by name or ISIN
 - Extract: reporting year, Scope 1+2 emissions, verification status, CDP score band
 - Produce evidence object with `kind: "Database"`
-
-**Current Output:**
-```python
-return "CDP data not yet integrated — refer to cdp.net for verified emissions data"
-```
 
 ---
 
@@ -162,39 +162,28 @@ After collecting news articles and CDP data, `enricher.py` returns:
             "quote":  "Dutch consumer authority opens formal inquiry into Shell's SAF marketing",
             "weight": None   # populated by AI in Stage 3
         },
-        ...
+        # ... up to 4 more items
     ],
-    "cdp_summary": "CDP data not yet integrated"
+    "cdp_summary": "CDP verified emissions data for Shell is not available..."
 }
 ```
 
 **Constraints:**
-- Maximum 10 evidence items passed to the AI (top 10 by article relevancy score from NewsAPI)
+- Maximum 5 evidence items passed to the AI
 - Items with quote length < 20 characters are excluded
-- Items with no URL are excluded
+- Items with no URL or URL = `"https://removed.com"` are excluded
 
 ---
 
 ## Stage 3 — AI Analysis (`analyzer.py`)
 
-The evidence list is formatted as a numbered text block and inserted into the user prompt:
-
-```
-[E-01] Kind: News | Org: Reuters | Date: 2024-03-12
-Title: Shell under investigation for misleading SAF claims
-URL: https://reuters.com/...
-Quote: "Dutch consumer authority opens formal inquiry into Shell's SAF marketing"
-
-[E-02] Kind: News | Org: Financial Times | Date: 2023-11-08
-Title: H&M accused of misleading sustainable cotton claims
-URL: https://ft.com/...
-Quote: "Changing Markets Foundation analysis finds 96% of green claims unverifiable"
-```
+The evidence list is formatted as a numbered text block and inserted into the user prompt.
 
 The AI is instructed to:
 1. Assign a weight to each evidence item within the prescribed band for its `kind`
 2. Include all items in the `evidence` array of the output JSON with the assigned weight
 3. Reference specific evidence items in flag `source` fields
+4. Assign `severity` to each flag: `"high"` for Data Contradiction and Negative News, `"medium"` for Vague Claims and Lack of Certification, `"low"` for Greenwashing Language unless score ≥ 14
 
 **Weight Clamping (post-AI):**
 After receiving the AI response, `analyzer.py` clamps all weight values to their defined bands before saving:
@@ -219,9 +208,9 @@ def clamp_weight(kind: str, weight: float) -> float:
 
 After the AI returns the scored JSON:
 
-1. `analysis_jobs` table updated with score, risk_level, summary, sources
-2. Each flag inserted into `analysis_flags` table
-3. Evidence list stored as JSONB in `analysis_jobs.sources` field
+1. `analysis_jobs` table updated with score, risk_level, summary, dimension_scores
+2. Full evidence array stored as JSONB in `analysis_jobs.sources` field
+3. Each flag inserted into `analysis_flags` table with severity
 4. Frontend polling receives the complete job record including evidence
 
 **Evidence in Database:**
@@ -238,8 +227,7 @@ After the AI returns the scored JSON:
     "url": "https://...",
     "quote": "...",
     "weight": 0.74
-  },
-  ...
+  }
 ]
 ```
 
@@ -289,7 +277,7 @@ interface EvidenceItem {
 | Evidence list is empty | "No external sources found for this analysis." (not a blank section) |
 | NewsAPI unavailable | Same as above — analysis proceeds, evidence section shows empty state |
 | Single evidence item | Normal display — no minimum count enforced in UI |
-| Quote truncated at 300 chars | Ellipsis appended: `"...quote text..."` |
+| Quote truncated at 300 chars | Ellipsis appended |
 | URL is "internal" | "Open source ↗" button hidden for that item |
 
 ---

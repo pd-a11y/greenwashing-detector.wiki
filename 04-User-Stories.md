@@ -32,7 +32,7 @@ This document captures functional requirements from the perspective of the end u
 
 **Acceptance Criteria:**
 - [ ] Three tabs visible within the input area: Company, Paste Claim, Upload PDF
-- [ ] Switching tabs does not clear my previous input
+- [ ] Switching tabs clears the input field; each mode starts fresh to avoid cross-mode confusion
 - [ ] Each tab shows appropriate placeholder text
 - [ ] PDF upload accepts only PDF files up to 10 MB
 
@@ -45,7 +45,7 @@ This document captures functional requirements from the perspective of the end u
 **Acceptance Criteria:**
 - [ ] Chips for Shell, H&M, Patagonia, BP, Tesla visible below the search input
 - [ ] Clicking a chip populates the input field
-- [ ] I can immediately submit without further interaction
+- [ ] After click analysis I can immediately submit without further interaction
 
 ---
 
@@ -55,7 +55,7 @@ This document captures functional requirements from the perspective of the end u
 
 **Acceptance Criteria:**
 - [ ] If scraping fails, the UI automatically switches to manual input — I am not left on a blank or error screen
-- [ ] A clear message explains why the switch happened
+- [ ] A clear message explains why the switch happened (page not found vs. access blocked)
 - [ ] A text area is provided for pasting content
 - [ ] PDF upload is available as an alternative
 - [ ] Submitting manual content continues the analysis identically to the automated path

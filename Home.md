@@ -24,7 +24,7 @@ GreenCheck is an AI-powered ESG fact-checking engine that cross-references corpo
 
 ### 📋 Requirements
 - [[01-Project-Overview]] — Problem statement, target users, core value proposition
-- [[02-Functional-Requirements]] — Full feature list with MoSCoW priority (31 features across 6 epics)
+- [[02-Functional-Requirements]] — Full feature list with MoSCoW priority (37 features across 6 epics)
 - [[03-Non-Functional-Requirements]] — Performance, reliability, security, fault tolerance, deployment
 - [[04-User-Stories]] — 20 user stories with acceptance criteria
 
@@ -51,7 +51,7 @@ GreenCheck is an AI-powered ESG fact-checking engine that cross-references corpo
 | Database | Supabase (PostgreSQL) |
 | Scraper | Playwright |
 | Primary AI | Claude Sonnet |
-| Fallback AI | Gemini 1.5 Flash |
+| Fallback AI | Gemini 2.5 Flash Lite |
 | Evidence | NewsAPI |
 | Frontend Deployment | Vercel |
 | Backend Deployment | Railway |
@@ -62,11 +62,11 @@ GreenCheck is an AI-powered ESG fact-checking engine that cross-references corpo
 
 | Layer | Failure | Fallback |
 |-------|---------|---------|
-| Claude API | Unavailable / timeout | Auto-switch to Gemini |
-| Gemini API | Unavailable | Local cache (`local_cache.json`) |
-| Local cache | Company not found | Generic mock result |
+| Claude API | Unavailable / timeout | Auto-switch to Gemini (Layer 1) |
+| Gemini API | Unavailable | Pre-cached results — `local_cache.json` (Layer 2) |
+| Local cache | Company not found | Generic mock result — `USE_MOCK` path (Layer 3) |
 | NewsAPI | Rate limit / error | Empty evidence list; analysis continues |
-| Playwright scraper | Anti-bot / timeout | Manual input fallback |
+| Playwright scraper | Anti-bot / timeout | Manual input fallback (FR-04) |
 | Supabase | Connection error | Local cache for reads; in-memory for writes |
 
 ---

@@ -45,7 +45,7 @@ This document defines the functional scope of GreenCheck. Requirements reflect t
 - **Company Search** — enter a name or ticker; system fetches ESG data automatically
 - **Paste Claim** — user pastes a verbatim sustainability claim for direct analysis
 - **Upload PDF** — user uploads a sustainability report PDF for batch extraction
-- Mode switch does not lose previously entered text
+- Mode switch clears the input field; each mode starts fresh to avoid cross-mode confusion
 - Each mode has appropriate placeholder text explaining the expected input
 
 ---
@@ -58,8 +58,8 @@ This document defines the functional scope of GreenCheck. Requirements reflect t
 | Description | System automatically retrieves ESG-related public content for the target company |
 
 **Acceptance Criteria:**
-- Attempts to scrape the company's official ESG / sustainability web page
-- Attempts to locate and download publicly available sustainability PDF reports
+- Attempts to scrape the company's official ESG / sustainability web page via Google search
+- Extracts and truncates page text content for AI analysis (first 3,000 characters)
 - Scraping failure automatically triggers the manual fallback (FR-04) without crashing
 
 ---
@@ -73,6 +73,7 @@ This document defines the functional scope of GreenCheck. Requirements reflect t
 
 **Acceptance Criteria:**
 - UI automatically switches to manual input mode on scraping failure
+- Banner message explains the reason for the switch (no ESG page found, or access blocked)
 - Text area provided for pasting company statement content
 - PDF upload option available (PDF format only, ≤ 10 MB)
 - Submitting manual content continues the analysis pipeline seamlessly
@@ -145,13 +146,14 @@ This document defines the functional scope of GreenCheck. Requirements reflect t
 | Field | Detail |
 |-------|--------|
 | Priority | 🟡 Should Have |
-| Description | The analysis service queries external data sources to enrich AI scoring |
+| Description | The analysis service queries external data sources to enrich AI scoring using real, live data |
 
 **Acceptance Criteria:**
-- NewsAPI queried for negative news related to the company (past 12 months)
-- CDP public database queried for carbon emissions records
-- Results passed as additional context to the AI analyser
+- NewsAPI queried with real company name for ESG-related articles (past 12 months)
+- CDP public database queried for carbon emissions records (stub; post-hackathon full integration)
+- Results passed as structured evidence objects to the AI analyser (see FR-32)
 - Enrichment failure is non-blocking — analysis continues with available data
+- All enrichment uses the company name provided by the user; demo/placeholder company names must not be substituted
 
 ---
 
@@ -166,7 +168,7 @@ This document defines the functional scope of GreenCheck. Requirements reflect t
 - Five dimensions scored 0–20 each: Claim Specificity, Data Consistency, Third-Party Verification, Negative News, Greenwashing Language
 - Total score 0–100; higher = greater greenwashing risk
 - Exactly three risk flags returned, one per highest-scoring dimension
-- Each flag includes type, severity, description, and evidence source
+- Each flag includes type, severity (`high` / `medium` / `low`), description, and evidence source
 - 100–150 word summary returned in English
 - Output is valid JSON matching the defined schema
 
@@ -181,7 +183,7 @@ This document defines the functional scope of GreenCheck. Requirements reflect t
 
 **Acceptance Criteria:**
 - Primary: Claude Sonnet API
-- Fallback: Gemini 1.5 Flash API
+- Fallback: Gemini 2.5 Flash Lite API
 - Emergency: Mock mode (`USE_MOCK=true`) returns pre-defined example data
 - Each transition is silent to the user; the UI continues normally
 
@@ -539,9 +541,6 @@ This document defines the functional scope of GreenCheck. Requirements reflect t
 
 ---
 
-
----
-
 ## FR-32 Evidence Trail — Source Pipeline
 
 | Field | Detail |
@@ -660,8 +659,8 @@ User input: "Shell" / "Shell plc" / "Royal Dutch Shell"
 1. Exact / partial match against local_cache.json
    (case-insensitive string containment)
     ↓ Cache miss
-2. Supabase cached_companies lookup
-   (case-insensitive exact match)
+2. Supabase completed jobs lookup
+   (most recent completed analysis for this company name)
     ↓ Cache miss
 3. Google search: "{user_input} sustainability ESG report"
    → Scraper extracts first URL matching ESG keywords
@@ -710,6 +709,26 @@ User input: "Shell" / "Shell plc" / "Royal Dutch Shell"
 
 ---
 
+## FR-37 Live Data Priority for Company Searches
+
+| Field | Detail |
+|-------|--------|
+| Priority | 🔴 Must Have |
+| Description | Every company analysis must be driven by real external data — scraped ESG content, NewsAPI evidence, and AI scoring. The Petrovera Global plc demo portfolio is a development-only fixture and must not be returned as the result for real company searches. |
+
+**Rationale:**
+
+The product's core value proposition is providing real, verifiable evidence. Returning pre-generated demo data for real company queries would undermine credibility with users and judges alike.
+
+**Acceptance Criteria:**
+- [ ] Any user input (company name, ticker, or pasted claim) triggers a real backend analysis request — not a demo data injection
+- [ ] The Petrovera Global plc portfolio and its associated claims are accessible only via direct navigation to the Company Portfolio screen; they are never returned as search results
+- [ ] If live analysis fails and the company has no local cache entry, the generic mock response is returned — not Petrovera claim data
+- [ ] The five pre-cached companies (Shell, H&M, Patagonia, Tesla, BP) are treated as valid cached real-company results and may be returned as cache hits
+- [ ] The frontend `normalise()` function uses the API response as the authoritative data source; any structural template used for field defaults must not introduce Petrovera-specific content (headlines, quotes, flags) into the displayed result
+
+---
+
 ## Updated Feature Scope Summary
 
 ```
@@ -718,7 +737,10 @@ User input: "Shell" / "Shell plc" / "Royal Dutch Shell"
   FR-33  Evidence Weight Assignment
   FR-35  Company Name Resolution
   FR-36  Supabase Availability Fallback
+  FR-37  Live Data Priority for Company Searches
 
 🟡 Should Have (additions)
   FR-34  Regulatory Standard References in UI
 ```
+
+**Total: 37 features across 6 epics**
