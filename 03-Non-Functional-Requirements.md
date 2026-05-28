@@ -40,9 +40,13 @@ Given the high-stakes nature of a live demo, the system implements fault toleran
 
 **Layer 1 — Multi-Model Fallback**
 ```
-Call Claude Sonnet API
-    ↓ Failure / Timeout (> 30s)
-Call Gemini 2.5 Flash Lite API
+Call Gemini 2.5 Flash-Lite (primary, 1,000 req/day free)
+    ↓ Quota / Failure
+Call Gemini 2.5 Flash / Pro (250 / 100 req/day free)
+    ↓ All Gemini fail
+Call Groq Llama 3.3 70B (independent provider, 1,000 req/day free)
+    ↓ Failure
+Call Claude Sonnet (optional paid fallback)
     ↓ Failure / Timeout
 Proceed to Layer 2
 ```
@@ -146,9 +150,9 @@ The system depends on multiple external APIs across the analysis pipeline. Each 
 
 | API | Used For | Failure Behaviour | Impact if Failed |
 |-----|---------|-------------------|-----------------|
-| Claude Sonnet | Primary AI scoring | Auto-switch to Gemini | None visible to user |
-| Gemini 2.5 Flash Lite | Fallback AI scoring | Proceed to Layer 2 (pre-cached results) | None visible to user |
-| NewsAPI | Evidence enrichment | Return empty evidence list; analysis continues with scraped content only | Reduced evidence count in report |
+| Gemini 2.5 Flash-Lite | Primary AI scoring | Auto-switch to Groq | None visible to user |
+| Groq Llama 3.3 | Backup AI scoring | Proceed to Layer 2 (pre-cached results) | None visible to user |
+| Serper API | ESG URL discovery + news enrichment | Return empty evidence list; analysis continues with scraped content only | Reduced evidence count in report |
 | Playwright / Google | ESG page scraping | Trigger manual input fallback (FR-04) | User prompted to paste content |
 | CDP Dataset | Emissions data enrichment | Return stub string with no-penalty instruction; analysis continues | CDP section omitted from scoring context |
 | Supabase | Job storage and caching | See NFR-09 below | See NFR-09 below |

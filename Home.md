@@ -50,9 +50,9 @@ GreenCheck is an AI-powered ESG fact-checking engine that cross-references corpo
 | Backend | Python + FastAPI |
 | Database | Supabase (PostgreSQL) |
 | Scraper | Playwright |
-| Primary AI | Claude Sonnet |
-| Fallback AI | Gemini 2.5 Flash Lite |
-| Evidence | NewsAPI |
+| Primary AI | Gemini 2.5 Flash-Lite |
+| Backup AI | Groq Llama 3.3 / Claude Sonnet (optional) |
+| Evidence | Serper API + Guardian |
 | Frontend Deployment | Vercel |
 | Backend Deployment | Railway |
 
@@ -62,8 +62,8 @@ GreenCheck is an AI-powered ESG fact-checking engine that cross-references corpo
 
 | Layer | Failure | Fallback |
 |-------|---------|---------|
-| Claude API | Unavailable / timeout | Auto-switch to Gemini (Layer 1) |
-| Gemini API | Unavailable | Pre-cached results — `local_cache.json` (Layer 2) |
+| Gemini API | Unavailable / quota exhausted | Auto-switch to Groq (Layer 2) |
+| All AIs fail | All providers exhausted | Pre-cached results — `local_cache.json` (Layer 3) |
 | Local cache | Company not found | Generic mock result — `USE_MOCK` path (Layer 3) |
 | NewsAPI | Rate limit / error | Empty evidence list; analysis continues |
 | Playwright scraper | Anti-bot / timeout | Manual input fallback (FR-04) |
@@ -81,7 +81,7 @@ cd greenwashing-detector
 # 2. Environment
 cp .env.example .env
 # Fill in: SUPABASE_URL, SUPABASE_ANON_KEY, ANTHROPIC_API_KEY,
-#          GEMINI_API_KEY, NEWS_API_KEY
+#          GEMINI_API_KEY, GROQ_API_KEY, SERPER_API_KEY, GUARDIAN_API_KEY
 
 # 3. Database
 # Paste database/schema.sql into Supabase SQL Editor and run
@@ -109,9 +109,9 @@ npm run dev
 
 - [ ] Vercel frontend deployed and publicly accessible
 - [ ] Railway backend (port 8000) deployed and responding
-- [ ] Railway analysis service (port 8001) deployed and responding
+- [ ] Railway analysis service ($PORT=8080) deployed and responding
 - [ ] Supabase tables created via `database/schema.sql`
-- [ ] All API keys valid: Claude, Gemini, NewsAPI, Supabase
+- [ ] All API keys valid: Gemini, Groq, Serper, Guardian, Supabase (Claude optional)
 - [ ] Local cache (`analysis/local_cache.json`) present with Shell, H&M, Patagonia, Tesla, BP
 - [ ] Mock mode tested: `USE_MOCK=true` produces complete report
 - [ ] Supabase fallback tested: disable DB, confirm Shell still returns from local cache

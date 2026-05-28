@@ -51,11 +51,10 @@ The evidence pipeline exists to ensure that every claim in a credibility report 
 **Input:** `company_name` (string)
 
 **Process:**
-1. Construct Google search query: `"{company_name} sustainability ESG report"`
-2. Navigate to Google search results page
-3. Extract first link containing an ESG keyword (`sustainability`, `esg`, `environment`, `carbon`, `climate`, `green`)
-4. Navigate to that URL and extract full page text
-5. Truncate to first 3,000 characters to stay within token limits
+1. Call Serper API: `"{company_name} sustainability ESG report site"` (10 results)
+2. Extract first result URL containing an ESG keyword (`sustainability`, `esg`, `environment`, `carbon`, `climate`, `green`)
+3. Navigate to that URL with Playwright and extract full page text
+4. Truncate to first 8,000 characters to stay within token limits
 
 **Output:** `(scraped_content: str | None, fail_reason: str | None)`
 
@@ -75,16 +74,15 @@ The evidence pipeline exists to ensure that every claim in a credibility report 
 
 `enricher.py` is responsible for assembling a structured evidence list from external APIs. It returns a list of evidence objects ready to be passed to the AI. All evidence is sourced using the **real company name** provided by the user — no substitution with demo or placeholder names is permitted.
 
-### 2a — NewsAPI Enrichment
+### 2a — Serper News Enrichment (primary)
 
 **Input:** `company_name`
 
 **Query:**
 ```
+POST serper.dev/news
 q = "{company_name} greenwashing OR sustainability OR ESG"
-language = "en"
-sortBy = "relevancy"
-pageSize = 10   (fetch 10, filter down to max 5 quality items)
+num = 10   (fetch 10, filter down to max 5 quality items)
 ```
 
 **For each article returned, construct an evidence object:**
@@ -108,14 +106,19 @@ pageSize = 10   (fetch 10, filter down to max 5 quality items)
 3. Article title if neither is available
 4. Exclude item if none of the above yield ≥ 20 characters
 
-**Maximum evidence items:** 5 (top 5 by NewsAPI relevancy score after quality filtering)
+**Maximum evidence items:** 5 (top 5 by Serper relevancy score after quality filtering)
+
+If Serper returns fewer than 3 items, Guardian API is called to supplement:
+- Query: `"{company_name} greenwashing sustainability ESG"`
+- Up to 3 additional items added to reach the 5-item target
 
 **Outlet Classification:**
 
 All news articles share `kind: "News"`. The AI differentiates outlet tier within its weight assignment based on the `org` field name, guided by the weight band rules in the system prompt.
 
 **Failure Handling:**
-- `429 Too Many Requests` → wait 1 second, retry once → if still fails, return `[]`
+- Serper unavailable → try Guardian API as backup
+- Both unavailable → return `[]`
 - Network error → return `[]`
 - Zero results → return `[]`
 - In all cases, analysis continues with an empty evidence list

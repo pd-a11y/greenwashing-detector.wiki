@@ -24,15 +24,15 @@ It is designed for three primary users:
 
 ### Core Analysis Engine
 - Five-dimension AI scoring rubric (0–100) aligned to TCFD, GRI 305, EU Taxonomy Art. 8, GRI 2-27, EU Green Claims Directive 2024
-- Claude Sonnet as primary AI model; Gemini 2.5 Flash Lite as automatic fallback
+- Gemini 2.5 Flash-Lite as primary AI; Groq Llama 3.3 as independent backup; Claude Sonnet as optional paid fallback
 - Local cache (`local_cache.json`) as zero-network fallback for five demo companies
 - Playwright-based web scraper for ESG page content
-- NewsAPI integration returning structured evidence objects with rule-based weights (max 5 items per analysis)
+- Serper News + Guardian integration returning structured evidence objects with rule-based weights (max 5 items per analysis)
 - CDP data stub (wired; full dataset integration post-hackathon)
 - Asynchronous job processing with polling
 
 ### Fault Tolerance
-- AI: 3-layer chain (Claude → Gemini → local cache / generic mock)
+- AI: 8-layer chain (Gemini Flash-Lite → Flash → Pro → Groq 70B → Groq 8B → Claude → local cache → mock)
 - Scraper: two distinct failure modes (`scraping_blocked`, `scraping_not_found`) with contextual manual input fallback
 - NewsAPI: returns empty evidence list; analysis not blocked
 - Supabase: local cache for reads; in-memory for writes on DB outage
@@ -108,7 +108,7 @@ User input (e.g. "Shell", "Shell plc", "Royal Dutch Shell")
    — Playwright scrapes first URL matching ESG keywords
    — Page content returned as analysis input
     ↓ Scrape fails (scraping_blocked or scraping_not_found)
-4. NewsAPI: "{input} greenwashing OR sustainability OR ESG"
+4. Serper News: "{input} greenwashing OR sustainability OR ESG"
    — Article content used as partial analysis input
     ↓ No results
 5. Manual input fallback (FR-04)
@@ -138,6 +138,7 @@ POST-HACKATHON V2
 ────────────────────────────────────────────────────────────────
 + Formal company entity resolution (ISIN / LEI lookup)
 + Full CDP dataset integration
++ Real Playwright scraping replaced by dedicated ESG data API
 + Authenticated user accounts and saved workspaces
 + Watchlist automation (re-analysis on new disclosures)
 + Email / Slack alerts on risk score changes

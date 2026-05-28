@@ -33,9 +33,9 @@ Three user roles interact with GreenCheck. Three external systems supply the dat
              ┌─────────┘  ┌───┘  ┌───┘
              ▼            ▼      ▼
      ┌──────────────┐  ┌──────────────┐  ┌──────────────┐
-     │ Anthropic    │  │ Google       │  │ NewsAPI      │
-     │ Claude API   │  │ Gemini API   │  │              │
-     │ Primary AI   │  │ Fallback AI  │  │ ESG news     │
+     │ Google       │  │ Groq         │  │ Serper API   │
+     │ Gemini API   │  │ Llama 3.3    │  │ + Guardian   │
+     │ ① Primary AI │  │ ② Backup AI  │  │ News+Search  │
      │ [External]   │  │ [External]   │  │ [External]   │
      └──────────────┘  └──────────────┘  └──────────────┘
                     │
@@ -76,8 +76,8 @@ Arrows: solid = active relationship · dashed = fallback / planned
 │         analysis-service · :8001 · Railway           │
 │                                                      │
 │  Scraper          Enricher            Analyzer       │
-│  Playwright       NewsAPI →           5-dim scoring  │
-│  Google search    evidence + weights  TCFD·GRI·EU GCD│
+│  Serper API →     Serper News +       5-dim scoring  │
+│  Playwright       Guardian → evidence TCFD·GRI·EU GCD│
 └──────┬────────────────────┬───────────┬─────────────┘
        │                    │           │
        ▼                    ▼           ▼
@@ -105,8 +105,8 @@ Arrows: solid = active relationship · dashed = fallback / planned
 
 | Module | Technology | Responsibility |
 |--------|-----------|----------------|
-| scraper.py | Playwright | Scrapes target company's ESG web pages via Google search |
-| enricher.py | NewsAPI | Queries ESG-related news; produces structured evidence objects |
+| scraper.py | Playwright + Serper API | Finds ESG URL via Serper search, then Playwright fetches content |
+| enricher.py | Serper News + Guardian | Queries ESG news; produces structured evidence objects (max 5) |
 | analyzer.py | Anthropic SDK + Google Generative AI | Cross-references content against rubric; returns scored JSON |
 
 ---
@@ -133,9 +133,11 @@ Arrows: solid = active relationship · dashed = fallback / planned
                         or scraping_not_found; triggers FR-04 fallback
    b. enricher.py  → Fetches NewsAPI evidence (real articles for the
                       searched company name; max 5 items)
-   c. analyzer.py  → Calls Claude API (primary)
-                    → Falls back to Gemini 2.5 Flash Lite if Claude fails
-                    → Falls back to local_cache.json if both AIs fail
+   c. analyzer.py  → Calls Gemini 2.5 Flash-Lite (primary, free tier)
+                    → Falls back to Gemini Flash / Pro if quota exceeded
+                    → Falls back to Groq Llama 3.3 (independent provider)
+                    → Falls back to Claude Sonnet (optional paid)
+                    → Falls back to local_cache.json if all AIs fail
                     → Falls back to generic mock as last resort
    d. Writes result to analysis_jobs and analysis_flags
    e. Updates status: "completed"
@@ -150,13 +152,21 @@ Arrows: solid = active relationship · dashed = fallback / planned
 ## AI Fallback Chain
 
 ```
-① Claude Sonnet (primary)
-    ↓ Failure / Timeout (> 30s)
-② Gemini 2.5 Flash Lite (fallback)
+① Gemini 2.5 Flash-Lite   (primary   — 1,000 req/day free)
+    ↓ Quota / Failure
+② Gemini 2.5 Flash        (backup-1  —   250 req/day free)
+    ↓ Quota / Failure
+③ Gemini 2.5 Pro          (backup-2  —   100 req/day free)
+    ↓ All Google models fail
+④ Groq Llama 3.3 70B      (backup-3  — 1,000 req/day free, independent)
+    ↓ Quota / Failure
+⑤ Groq Llama 3.1 8B       (backup-4  — lighter Groq model)
     ↓ Failure
-③ local_cache.json (pre-computed results for 5 demo companies)
+⑥ Claude Sonnet           (optional paid fallback)
+    ↓ Unavailable
+⑦ local_cache.json        (pre-computed: Shell, H&M, Patagonia, Tesla, BP)
     ↓ Company not in cache
-④ Generic mock result (USE_MOCK path)
+⑧ Generic mock result     (USE_MOCK path — absolute last resort)
 ```
 
 Each layer is transparent to the user. The UI continues normally regardless of which layer served the result.
@@ -199,7 +209,7 @@ greenwashing-detector/
 ├── analysis/                    # analysis-service · :8001
 │   ├── main.py                  # FastAPI entry point + async job processor
 │   ├── scraper.py               # Playwright ESG page scraper
-│   ├── enricher.py              # NewsAPI evidence assembly
+│   ├── enricher.py              # Serper News + Guardian evidence assembly
 │   ├── analyzer.py              # AI scoring engine (Claude → Gemini → cache → mock)
 │   └── local_cache.json         # Pre-computed results: Shell, H&M, Patagonia, Tesla, BP
 │
@@ -228,8 +238,8 @@ greenwashing-detector/
 | Backend | FastAPI (Python) | Same language as scraper and AI SDKs; strong async support |
 | Database | Supabase (PostgreSQL) | Zero-config, built-in REST API, free tier sufficient |
 | Scraper | Playwright | Supports JS rendering, bypasses basic anti-bot measures |
-| Primary AI | Claude Sonnet | Strong analytical capability, stable structured output |
-| Fallback AI | Gemini 2.5 Flash Lite | High free-tier quota, low-cost fallback option |
+| Primary AI | Gemini 2.5 Flash-Lite | 1,000 req/day free, fast, sufficient quality for scoring |
+| Backup AI | Groq Llama 3.3 / Claude Sonnet | Independent provider + optional paid; zero shared failure mode |
 | PDF Generation | WeasyPrint | Native Python, no additional service required |
 | Frontend Deploy | Vercel | Free, automatic CI/CD, instant domain |
 | Backend Deploy | Railway | Free tier, Python support, simple deployment |
