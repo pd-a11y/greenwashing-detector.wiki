@@ -8,7 +8,7 @@ Key design choices:
 - Evidence list passed as structured input (Method B — backend-assembled, not AI-generated)
 - Weight assignment rules enforced in system prompt; backend clamps any out-of-band values
 - Output schema includes `evidence` array (AI assigns weights to backend-provided items) and `severity` on each flag
-- Gemini 2.5 Flash Lite fallback uses identical prompt — seamless switching guaranteed
+- All models in the fallback chain use the identical system prompt — seamless switching guaranteed
 
 ---
 
@@ -18,7 +18,7 @@ Key design choices:
 - Exactly 3 flags returned — one per highest-scoring dimension
 - Evidence weights follow prescribed bands by source kind — AI cannot deviate; backend clamps as a safeguard
 - Output is strict JSON only — no prose, no markdown, no preamble
-- Gemini fallback uses identical prompt — seamless switching guaranteed
+- All fallback models use the identical prompt — seamless switching guaranteed
 
 ---
 
@@ -221,7 +221,7 @@ score the company on all five dimensions, and return the complete JSON result.
 
 ## Evidence List Format (passed to AI)
 
-The `{news_evidence_list}` placeholder is replaced by a structured list assembled by `enricher.py`. Maximum 5 items (top 5 by NewsAPI relevancy score).
+The `{news_evidence_list}` placeholder is replaced by a structured list assembled by `enricher.py`. Maximum 5 items (top 5 by Serper relevancy score).
 
 ```
 [E-01] Kind: News | Org: Reuters | Date: 2024-03-12
@@ -315,4 +315,15 @@ Quote: "Status: Commitment under review since 2023-08-11. No validated targets o
 
 ## Fallback Prompt Consistency
 
-The Gemini 2.5 Flash Lite fallback uses the identical system prompt and user prompt template. No changes are required when switching between models. The `analyze_with_gemini` function strips any markdown fences from the response before parsing JSON, as Gemini occasionally wraps output in code blocks despite the instruction not to.
+All models in the fallback chain use the identical system prompt and user prompt template. No prompt changes are required when switching between models.
+
+| Layer | Model | Provider | Daily Free Quota |
+|-------|-------|----------|-----------------|
+| Primary | Gemini 2.5 Flash-Lite | Google | 1,000 req/day |
+| Backup-1 | Gemini 2.5 Flash | Google | 250 req/day |
+| Backup-2 | Gemini 2.5 Pro | Google | 100 req/day |
+| Backup-3 | Groq Llama 3.3 70B | Groq (independent) | 1,000 req/day |
+| Backup-4 | Groq Llama 3.1 8B | Groq (independent) | 1,000 req/day |
+| Optional | Claude Sonnet | Anthropic | Paid only |
+
+Groq and Gemini are completely independent providers — a Google outage does not affect Groq layers. Both Gemini and Groq occasionally wrap output in markdown code blocks despite the instruction not to; `_parse_json()` strips these fences before parsing.
