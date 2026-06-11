@@ -18,7 +18,7 @@ The evidence pipeline exists to ensure that every claim in a credibility report 
                     │    └── ESG page content           │
                     │                                  │
                     │  enricher.py                     │
-                    │    ├── NewsAPI → news evidence    │
+                    │    ├── Serper News / Guardian → news evidence    │
                     │    └── CDP stub → db note         │
                     │                                  │
                     │  analyzer.py                     │
@@ -56,15 +56,18 @@ The evidence pipeline exists to ensure that every claim in a credibility report 
 3. Navigate to that URL with Playwright and extract full page text
 4. Truncate to first 8,000 characters to stay within token limits
 
-**Output:** `(scraped_content: str | None, fail_reason: str | None)`
+**Output:** `(scraped_content: str | None, reason: str | None)`
 
-**Failure Handling:**
+**Failure & Degradation Handling:**
 
-| Scenario | `fail_reason` returned | Frontend message |
-|----------|----------------------|-----------------|
-| No ESG link found in Google results | `scraping_not_found` | "We couldn't find an ESG page for [company]. Please paste content or provide a URL." |
-| Anti-bot protection / timeout accessing URL | `scraping_blocked` | "We found [company]'s page but couldn't access it. Please paste the content below." |
-| Empty page content | `scraping_not_found` | Same as not found |
+| Scenario | `reason` returned | Pipeline behaviour | Frontend message |
+|----------|----------------------|--------------------|-----------------|
+| No ESG link found in Google results | `scraping_not_found` | Job fails | "We couldn't find an ESG page for [company]. Please paste content or provide a URL." |
+| Anti-bot protection / timeout, **and** combined Serper organic snippets ≥ 200 chars | `scraping_snippet_fallback` *(content is non-None)* | **Pipeline continues** on the snippet digest; job completes with `fail_reason` kept as a data-quality note | Banner on the finished report: "based on search-result snippets" |
+| Anti-bot protection / timeout, snippets too thin | `scraping_blocked` | Job fails | "We found [company]'s page but couldn't access it. Please paste the content below." |
+| Empty page content | `scraping_not_found` | Job fails | Same as not found |
+
+> **Contract rule:** `scraping_snippet_fallback` is a *middle state that sits beside* the two hard failures. It must never mask `scraping_blocked` — when snippets are insufficient, the blocked path (and its manual-input UI) is preserved. The frontend's `isScrapingFailure()` deliberately excludes the snippet value.
 
 **Produced Evidence Kind:** `Document` (company self-disclosed content)
 
@@ -140,7 +143,7 @@ return (
 
 This string explicitly instructs the AI not to bias the `data_consistency` score downward due to the stub's absence of real data.
 
-**Planned Implementation (post-hackathon):**
+**Planned Implementation (roadmap):**
 - Query CDP public API or pre-downloaded CSV dataset
 - Match company by name or ISIN
 - Extract: reporting year, Scope 1+2 emissions, verification status, CDP score band
@@ -188,21 +191,42 @@ The AI is instructed to:
 3. Reference specific evidence items in flag `source` fields
 4. Assign `severity` to each flag: `"high"` for Data Contradiction and Negative News, `"medium"` for Vague Claims and Lack of Certification, `"low"` for Greenwashing Language unless score ≥ 14
 
-**Weight Clamping (post-AI):**
-After receiving the AI response, `analyzer.py` clamps all weight values to their defined bands before saving:
+**Weight Component Schema (post-AI, authoritative contract):**
+
+The AI's assigned weight is reinterpreted as the **relevance** component; the
+other two components are computed deterministically by `analyzer.py`. This
+keeps the division of labour auditable — *the AI judges relevance; engineering
+guarantees the reliability floor and the band*:
+
+| Component | Who computes it | Definition |
+|-----------|-----------------|------------|
+| `reliability` | analysis-service (deterministic) | Kind base — Filing 0.90 · Database 0.86 · News 0.60 · Document 0.55 · Linguistic 0.45 — raised to a **floor of 0.85** when a News item's `org` is a Tier-1 outlet (Reuters, Financial Times/FT, Bloomberg, The Guardian, BBC, AP, WSJ, NYT) |
+| `recency` | analysis-service (deterministic, at analysis time) | ≤ 90 days → 0.95 · ≤ 365 → 0.80 · ≤ 730 → 0.65 · older or unknown date → 0.50 |
+| `relevance` | **AI** (semantic judgement) | The weight the model assigns within the kind band — how directly this item supports or contradicts the claim. Band midpoint when the model omits it |
+
+```
+final weight = clamp_band( 0.45·reliability + 0.20·recency + 0.35·relevance )
+```
+
+All three components are **stored on every evidence object** (rounded to 2 dp)
+and travel untouched through the web-service to the frontend, where the
+Evidence Drawer's three breakdown bars render them directly. Items missing the
+fields (legacy data) fall back to a frontend estimate explicitly marked "est.".
 
 ```python
 WEIGHT_BANDS = {
     "Filing":     (0.85, 0.95),
     "Database":   (0.80, 0.92),
-    "News":       (0.40, 0.80),   # wide band; AI differentiates by outlet
+    "News":       (0.40, 0.80),   # wide band; Tier-1 floor lifts reliability
     "Document":   (0.45, 0.65),
     "Linguistic": (0.30, 0.55),
 }
+COMPONENT_WEIGHTS = {"reliability": 0.45, "recency": 0.20, "relevance": 0.35}
 
-def clamp_weight(kind: str, weight: float) -> float:
+def compose_weight(kind, reliability, recency, relevance):
+    raw = (0.45 * reliability + 0.20 * recency + 0.35 * relevance)
     lo, hi = WEIGHT_BANDS.get(kind, (0.0, 1.0))
-    return round(max(lo, min(hi, weight)), 2)
+    return round(max(lo, min(hi, raw)), 2)
 ```
 
 ---
@@ -264,10 +288,15 @@ interface EvidenceItem {
   kind:   "Filing" | "Database" | "News" | "Document" | "Linguistic";
   title:  string;    // descriptive title
   org:    string;    // organisation name
-  date:   string;    // YYYY-MM-DD
+  date:   string;    // YYYY-MM-DD ("" when unknown — never "Unknown")
   url:    string;    // source URL or "internal"
   quote:  string;    // verbatim excerpt, 20–300 characters
-  weight: number;    // 0.00–1.00, clamped to kind band
+  weight: number;    // 0.00–1.00, composed then clamped to kind band
+
+  // M5 explainability components (see Weight Component Schema above)
+  reliability: number;  // 0–1, kind base + Tier-1 outlet floor
+  recency:     number;  // 0–1, from date at analysis time
+  relevance:   number;  // 0–1, the AI's semantic weight
 }
 ```
 
@@ -278,19 +307,20 @@ interface EvidenceItem {
 | Scenario | Frontend Display |
 |----------|-----------------|
 | Evidence list is empty | "No external sources found for this analysis." (not a blank section) |
-| NewsAPI unavailable | Same as above — analysis proceeds, evidence section shows empty state |
+| News APIs unavailable (Serper / Guardian) | Same as above — analysis proceeds, evidence section shows empty state |
 | Single evidence item | Normal display — no minimum count enforced in UI |
 | Quote truncated at 300 chars | Ellipsis appended |
 | URL is "internal" | "Open source ↗" button hidden for that item |
+| Component fields missing (legacy data) | Drawer bars fall back to frontend estimates, each marked "est." |
 
 ---
 
-## Post-Hackathon Evidence Roadmap
+## Evidence Roadmap
 
 | Priority | Enhancement |
 |----------|-------------|
 | High | Full CDP dataset integration — replace stub with real emissions records |
-| High | Formal company entity resolution — ISIN/LEI lookup for accurate NewsAPI queries |
+| High | Formal company entity resolution — ISIN/LEI lookup for accurate Serper News / Guardian queries |
 | Medium | EU ETS registry direct query — verified European emissions data |
 | Medium | SEC EDGAR integration — US company filing search |
 | Low | Academic paper search (Semantic Scholar) — lifecycle analysis citations |

@@ -12,9 +12,9 @@ This document establishes the foundation of the GreenCheck project. It defines t
 |-------|---------|
 | Project Name | GreenCheck |
 | Team Name | `[TBD]` |
-| Hackathon | ImagineHack 2026 |
+| Edition | v1.0 |
 | Theme | A Sustainable Tomorrow |
-| Date | 19–21 June 2026, Taylor's University |
+| First release | June 2026 |
 | Team Size | 3 members |
 
 ---

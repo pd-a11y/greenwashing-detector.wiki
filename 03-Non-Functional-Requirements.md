@@ -2,7 +2,7 @@
 
 ## Overview
 
-This document defines the quality standards GreenCheck must meet beyond its core features. Requirements are scoped to what is meaningful and achievable within a 48-hour hackathon — with particular emphasis on reliability, fault tolerance, and demo stability, since a failed live demonstration is the worst possible outcome.
+This document defines the quality standards GreenCheck must meet beyond its core features. Requirements are scoped to what is meaningful and achievable for the v1 release — with particular emphasis on reliability, fault tolerance, and showcase stability, since a failed live walkthrough in front of stakeholders is the worst possible outcome.
 
 ---
 
@@ -12,7 +12,7 @@ This document defines the quality standards GreenCheck must meet beyond its core
 |--------|-------------|-----------|
 | Analysis response time (auto scraping) | Report delivered within 60 seconds | US-02 timeout threshold |
 | Analysis response time (manual input) | Report delivered within 30 seconds | No scraping delay |
-| Page initial load | Under 3 seconds | First impression on demo day |
+| Page initial load | Under 3 seconds | First impression in live walkthroughs |
 | PDF export generation | Under 10 seconds | Judge may request it during presentation |
 | Command Palette open | Instant (< 100 ms) | Keyboard shortcut must feel responsive |
 | Ticker strip animation | Smooth 60 fps | Visual quality signal |
@@ -52,7 +52,7 @@ Proceed to Layer 2
 ```
 
 **Layer 2 — Pre-Cached Results**
-- Shell, H&M, Patagonia, Tesla, and BP analysed and cached before demo day
+- Shell, H&M, Patagonia, Tesla, and BP analysed and cached before any live showcase
 - Cache hit returns result immediately, bypassing the entire analysis pipeline
 - Eliminates API dependency for the most likely demo companies
 
@@ -65,10 +65,13 @@ Proceed to Layer 2
 
 | Scenario | Handling |
 |----------|----------|
-| Anti-bot protection encountered | Marked as `scraping_blocked`; frontend shows "page found but inaccessible" banner and switches to manual input |
+| Anti-bot protection encountered, search snippets rich enough (≥ 200 chars combined) | **Degrades, does not fail**: pipeline continues on the Serper snippet digest; job completes with `fail_reason = scraping_snippet_fallback` kept as a data-quality note; finished report shows an honest "based on search-result snippets" banner |
+| Anti-bot protection encountered, snippets too thin | Marked as `scraping_blocked`; frontend shows "page found but inaccessible" banner and switches to manual input |
 | No ESG link found in search results | Marked as `scraping_not_found`; frontend shows "ESG page not found" banner and switches to manual input |
-| Network timeout | Treated as `scraping_blocked` |
+| Network timeout | Treated as `scraping_blocked` (same snippet-first degradation applies) |
 | Empty page content | Treated as `scraping_not_found` |
+
+> The snippet middle state sits **beside** the two hard failures and never masks `scraping_blocked` — when snippets are insufficient, the manual-input path is preserved unchanged.
 
 ### Frontend Fault Tolerance
 
@@ -84,7 +87,7 @@ Proceed to Layer 2
 
 | Requirement | Detail |
 |-------------|--------|
-| API key management | All keys (Claude, Gemini, NewsAPI, Supabase) stored in environment variables; never committed to the repository |
+| API key management | All keys (Gemini, Groq, Claude, Serper, Guardian, Supabase) stored in environment variables; never committed to the repository |
 | `.gitignore` | `.env` excluded; `venv/` excluded; `*.pdf` excluded |
 | User data | No personal information collected; no login or registration required |
 | File upload restriction | PDF only; maximum 10 MB |
@@ -112,8 +115,8 @@ Proceed to Layer 2
 | Backend (web-service) | Deployed to Railway; free tier sufficient for demo |
 | Analysis service | Deployed to Railway; separate service instance |
 | Database | Supabase free tier; tables created via `database/schema.sql` |
-| Pre-demo verification | All services verified accessible the evening before demo day |
-| Rollback plan | If deployment fails, run locally and share screen — acceptable for a hackathon |
+| Pre-showcase verification | All services verified accessible the evening before a live showcase |
+| Rollback plan | If deployment fails, run locally and share screen — acceptable fallback for a showcase |
 
 ---
 
@@ -136,7 +139,7 @@ Usability       Major browsers · keyboard accessible · no blank screens
 Reliability     3-layer AI fallback · scraping fallback · mock mode · pre-cached demos
 Security        API keys never committed · no user data collected
 Maintainability Modular structure · shared components · complete README
-Deployment      Vercel + Railway + Supabase · verified before demo day
+Deployment      Vercel + Railway + Supabase · verified before each showcase
 Observability   Live pipeline steps · toast confirmations · clear error states
 ```
 
@@ -157,10 +160,10 @@ The system depends on multiple external APIs across the analysis pipeline. Each 
 | CDP Dataset | Emissions data enrichment | Return stub string with no-penalty instruction; analysis continues | CDP section omitted from scoring context |
 | Supabase | Job storage and caching | See NFR-09 below | See NFR-09 below |
 
-### NewsAPI Specific Failure Handling
+### Serper News / Guardian Specific Failure Handling
 
 ```
-NewsAPI call
+Serper News / Guardian call
     ↓ Success → structured evidence list returned
     ↓ Rate limit (429) → wait 1s, retry once → if still fails, return []
     ↓ Network error → return []
@@ -208,7 +211,13 @@ If `save_result` fails due to a Supabase outage:
 - Result is returned directly to the frontend via the polling response
 - Job is not persisted — it will not appear in history
 - User still receives their complete report
-- Error is logged for post-demo investigation
+- Error is logged for post-incident investigation
+
+**Implementation:** the analysis-service keeps every job's latest state in a
+bounded in-memory relay (last 50 jobs) and serves it at the internal endpoint
+`GET /result/{job_id}`. The web-service's `/api/report/{job_id}` falls back to
+that relay whenever its own database read returns nothing, so the guarantee
+above holds end-to-end without any database write landing.
 
 ### Requirement
 
@@ -228,7 +237,7 @@ The evidence pipeline (FR-32, FR-33) has its own quality requirements to ensure 
 | Requirement | Threshold |
 |-------------|-----------|
 | Minimum evidence items per report | 1 (analysis not blocked if 0, but flagged) |
-| Maximum evidence items passed to AI | 5 (top 5 by NewsAPI relevancy score) |
+| Maximum evidence items passed to AI | 5 (top 5 by Serper News / Guardian relevancy score) |
 | Minimum quote length | 20 characters (empty or too-short quotes excluded) |
 | Maximum quote length | 300 characters (truncated with ellipsis if longer) |
 | Date format | ISO 8601 (YYYY-MM-DD) |
@@ -244,7 +253,7 @@ The evidence pipeline (FR-32, FR-33) has its own quality requirements to ensure 
 - [ ] Evidence items with empty quotes or missing URLs are excluded from the returned list
 - [ ] Weight values are clamped to their defined bands server-side before storage
 - [ ] Evidence list is sorted by weight descending before being returned to the frontend
-- [ ] If NewsAPI returns zero articles, the analysis proceeds and the evidence section displays "No external sources found" rather than an empty state
+- [ ] If Serper News / Guardian returns zero articles, the analysis proceeds and the evidence section displays "No external sources found" rather than an empty state
 
 ---
 
@@ -252,7 +261,7 @@ The evidence pipeline (FR-32, FR-33) has its own quality requirements to ensure 
 
 ```
 Reliability     AI: 3-layer chain · Scraper: manual fallback (2 distinct fail reasons)
-                NewsAPI: empty list · Supabase: local cache for reads · in-memory for writes
+                Serper News / Guardian: empty list · Supabase: local cache for reads · in-memory for writes
 Evidence        Min 1 item · Max 5 items · Weights clamped to defined bands
 Security        No change from base document
 Performance     No change from base document

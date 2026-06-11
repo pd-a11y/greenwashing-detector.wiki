@@ -2,7 +2,7 @@
 
 ## Overview
 
-This document describes how GreenCheck is structured, how its components interact, and why key technical decisions were made. The system is split into two services — a web-service handling the API and frontend, and an analysis-service responsible for scraping and AI processing — allowing the team to develop and deploy each independently while keeping overall complexity manageable within a hackathon timeline.
+This document describes how GreenCheck is structured, how its components interact, and why key technical decisions were made. The system is split into two services — a web-service handling the API and frontend, and an analysis-service responsible for scraping and AI processing — allowing the team to develop and deploy each independently while keeping overall complexity manageable for a small team.
 
 The system follows a **modular dual-service architecture**. Two services communicate internally over HTTP and are deployed independently on Railway, presenting a microservice-like structure externally.
 
@@ -82,9 +82,10 @@ Arrows: solid = active relationship · dashed = fallback / planned
        │                    │           │
        ▼                    ▼           ▼
   ┌──────────┐    ┌──────────────┐  ┌──────────────────────┐
-  │ Supabase │    │   NewsAPI    │  │ ① Claude Sonnet      │
-  │ + local  │    │              │  │ ② Gemini 2.5 Fl Lite │
-  │ cache    │    │              │  │    (fallback)        │
+  │ Supabase │    │ Serper News  │  │ ① Gemini 2.5 chain   │
+  │ + local  │    │ + Guardian   │  │ ② Groq Llama chain   │
+  │ cache +  │    │   API        │  │ ③ Claude (optional)  │
+  │ relay    │    │              │  │ ④ cache → mock       │
   └──────────┘    └──────────────┘  └──────────────────────┘
 ```
 
@@ -128,21 +129,30 @@ Arrows: solid = active relationship · dashed = fallback / planned
 4. Frontend polls GET /api/report/{job_id} every 3 seconds
 
 5. analysis-service executes in sequence:
-   a. scraper.py   → Scrapes content
-                      → Fail: marks fail_reason as scraping_blocked
+   a. scraper.py   → Serper finds the ESG URL, Playwright scrapes it
+                      → Blocked + rich snippets (≥200 chars): assembles a
+                        snippet digest, marks fail_reason =
+                        scraping_snippet_fallback, pipeline CONTINUES
+                        (degraded source; honest banner on the report)
+                      → Hard fail: marks fail_reason as scraping_blocked
                         or scraping_not_found; triggers FR-04 fallback
-   b. enricher.py  → Fetches NewsAPI evidence (real articles for the
-                      searched company name; max 5 items)
+   b. enricher.py  → Fetches Serper News (+ Guardian top-up) evidence
+                      (real articles for the searched company; max 5 items)
    c. analyzer.py  → Calls Gemini 2.5 Flash-Lite (primary, free tier)
                     → Falls back to Gemini Flash / Pro if quota exceeded
                     → Falls back to Groq Llama 3.3 (independent provider)
                     → Falls back to Claude Sonnet (optional paid)
                     → Falls back to local_cache.json if all AIs fail
                     → Falls back to generic mock as last resort
-   d. Writes result to analysis_jobs and analysis_flags
-   e. Updates status: "completed"
+   d. Composes per-evidence weight components (reliability · recency ·
+      relevance) and the final clamped weight  (wiki 10)
+   e. Writes result to the in-memory relay FIRST, then to analysis_jobs
+      and analysis_flags; updates status: "completed"
 
 6. Frontend receives status: "completed" → Renders report page
+   (If the Supabase write never landed, the web-service falls back to
+    the analysis-service relay — GET /result/{job_id} — so the report
+    still reaches the user. NFR-09.)
 
 7. User clicks Download → GET /api/report/{job_id}/pdf
 ```
@@ -250,16 +260,16 @@ greenwashing-detector/
 
 ### Why two separate services?
 
-Analysis jobs take 30–60 seconds. A synchronous API would time out. Separating concerns allows the web-service to return a job ID immediately while the analysis-service processes independently. Each service can be scaled, restarted, or replaced without affecting the other. This is an intentional architectural decision for long-term maintainability, not just hackathon scope.
+Analysis jobs take 30–60 seconds. A synchronous API would time out. Separating concerns allows the web-service to return a job ID immediately while the analysis-service processes independently. Each service can be scaled, restarted, or replaced without affecting the other. This is an intentional architectural decision for long-term maintainability.
 
 ### Why keyword-based company resolution?
 
-A formal entity API (OpenCorporates, Refinitiv) requires registration, has rate limits, and adds a dependency that could fail on demo day. Keyword-based Google search is sufficient for the five demo companies and recovers gracefully via manual input if it fails. Formal entity resolution is the first post-hackathon engineering priority.
+A formal entity API (OpenCorporates, Refinitiv) requires registration, has rate limits, and adds a dependency that could fail during a live showcase. Keyword-based Google search is sufficient for the five demo companies and recovers gracefully via manual input if it fails. Formal entity resolution is the first roadmap engineering priority.
 
 ### Why custom scoring rubric?
 
-Predictable, explainable, and auditable output. Aligning each dimension to a recognised standard (TCFD, GRI, EU Taxonomy) means that when a judge asks "why did Shell score 78?", the answer is specific and traceable. Free-form AI scoring cannot be audited this way.
+Predictable, explainable, and auditable output. Aligning each dimension to a recognised standard (TCFD, GRI, EU Taxonomy) means that when a stakeholder asks "why did Shell score 78?", the answer is specific and traceable. Free-form AI scoring cannot be audited this way.
 
 ### Why Method B (backend-assembled evidence)?
 
-AI-generated citations risk hallucination. Backend-assembled evidence from NewsAPI returns real articles with real URLs that can be opened and verified. This is critical for a fact-checking product where source credibility is the core value proposition.
+AI-generated citations risk hallucination. Backend-assembled evidence from Serper News and the Guardian API returns real articles with real URLs that can be opened and verified. This is critical for a fact-checking product where source credibility is the core value proposition.

@@ -2,7 +2,7 @@
 
 ## Overview
 
-This document defines the boundaries of GreenCheck — what the system does, what it intentionally does not do, and how the hackathon build relates to a longer-term product vision. It exists so that judges, contributors, and future developers have a single, authoritative reference for understanding the system's ambition and its deliberate constraints.
+This document defines the boundaries of GreenCheck — what the system does, what it intentionally does not do, and how the v1 build relates to the longer-term product vision. It exists so that stakeholders, contributors, and future developers have a single, authoritative reference for understanding the system's ambition and its deliberate constraints.
 
 ---
 
@@ -20,7 +20,7 @@ It is designed for three primary users:
 
 ---
 
-## What Is Built (Hackathon MVP)
+## What Is Built (v1)
 
 ### Core Analysis Engine
 - Five-dimension AI scoring rubric (0–100) aligned to TCFD, GRI 305, EU Taxonomy Art. 8, GRI 2-27, EU Green Claims Directive 2024
@@ -28,13 +28,13 @@ It is designed for three primary users:
 - Local cache (`local_cache.json`) as zero-network fallback for five demo companies
 - Playwright-based web scraper for ESG page content
 - Serper News + Guardian integration returning structured evidence objects with rule-based weights (max 5 items per analysis)
-- CDP data stub (wired; full dataset integration post-hackathon)
+- CDP data stub (wired; full dataset integration on the roadmap)
 - Asynchronous job processing with polling
 
 ### Fault Tolerance
 - AI: 8-layer chain (Gemini Flash-Lite → Flash → Pro → Groq 70B → Groq 8B → Claude → local cache → mock)
 - Scraper: two distinct failure modes (`scraping_blocked`, `scraping_not_found`) with contextual manual input fallback
-- NewsAPI: returns empty evidence list; analysis not blocked
+- Serper News / Guardian: returns empty evidence list; analysis not blocked
 - Supabase: local cache for reads; in-memory for writes on DB outage
 - No single external API failure causes a blank screen or 500 error
 
@@ -59,8 +59,8 @@ It is designed for three primary users:
 
 | Capability | Status | Notes |
 |------------|--------|-------|
-| User authentication and accounts | ❌ Deferred | Single-tenant demo is sufficient for hackathon |
-| CDP full dataset integration | ⚠️ Stub only | Stub in place with no-penalty AI instruction; full dataset requires registration and post-hackathon integration |
+| User authentication and accounts | ❌ Deferred | Single-tenant deployment is sufficient for v1 |
+| CDP full dataset integration | ⚠️ Stub only | Stub in place with no-penalty AI instruction; full dataset requires registration; scheduled on the roadmap |
 | Formal company entity resolution | ❌ Deferred | Current resolution is keyword-based (see below); no ISIN lookup or Bloomberg ticker API |
 | Watchlist management (add/remove) | ⚠️ UI only | Shell exists; backend wiring deferred |
 | Alert rules and notification delivery | ⚠️ UI only | Notification centre rendered; delivery logic not implemented |
@@ -69,7 +69,7 @@ It is designed for three primary users:
 | Comparison view (company vs. company) | ❌ Deferred | High-value post-MVP feature |
 | Multi-language support | ❌ Deferred | English only |
 | Mobile-responsive layout | ❌ Deferred | Desktop-first (1280px+) |
-| API rate limiting and authentication | ❌ Deferred | Acceptable risk for hackathon demo |
+| API rate limiting and authentication | ❌ Deferred | Accepted risk for v1; required before public multi-tenant rollout |
 
 ---
 
@@ -79,7 +79,7 @@ GreenCheck operates in two modes which must not be confused:
 
 | Mode | Data Source | When Used |
 |------|-------------|-----------|
-| **Live analysis** | Scraper + NewsAPI + AI scoring | All user searches |
+| **Live analysis** | Scraper + Serper News / Guardian + AI scoring | All user searches |
 | **Petrovera portfolio** | Static demo data in `data.js` | Company Portfolio screen only |
 
 The Petrovera Global plc portfolio exists as a development fixture to demonstrate the portfolio and watchlist screens with rich, pre-populated data. It is **never returned as the result of a user search**. Any company name typed into the search bar triggers a real backend analysis request or a local cache hit for one of the five pre-computed companies (Shell, H&M, Patagonia, Tesla, BP).
@@ -119,22 +119,22 @@ User input (e.g. "Shell", "Shell plc", "Royal Dutch Shell")
 
 - No formal company entity API — no ISIN, LEI, or Bloomberg ticker resolution
 - Ambiguous names (e.g. "Apple") may return irrelevant content — mitigated by ESG keyword filtering in scraper
-- Non-English company names may return limited NewsAPI results
-- These limitations are accepted for the hackathon scope and flagged for post-MVP resolution via a dedicated company entity API (e.g. OpenCorporates, Refinitiv)
+- Non-English company names may return limited Serper News / Guardian results
+- These limitations are accepted for v1 and flagged for post-MVP resolution via a dedicated company entity API (e.g. OpenCorporates, Refinitiv)
 
 ---
 
-## Hackathon vs. Post-Hackathon Vision
+## v1 vs. Roadmap Vision
 
 ```
-HACKATHON MVP (now)
+V1 (now)
 ────────────────────────────────────────────────────────────────
-Search (keyword) → Scrape → NewsAPI enrichment (5 real articles)
+Search (keyword) → Scrape → Serper News / Guardian enrichment (5 real articles)
 → AI Score (Claude → Gemini → local cache → mock)
 → Evidence Trail (real sources) → Credibility Report
 Fault tolerance: 3-layer AI + DB fallback + local cache
 
-POST-HACKATHON V2
+ROADMAP V2
 ────────────────────────────────────────────────────────────────
 + Formal company entity resolution (ISIN / LEI lookup)
 + Full CDP dataset integration
@@ -160,7 +160,7 @@ LONG-TERM VISION
 
 ### Why keyword-based company resolution?
 
-A formal entity API requires registration, has rate limits, and adds a dependency that could fail on demo day. Keyword-based Google search is sufficient for the five demo companies and recovers gracefully via manual input. Formal entity resolution is the first post-hackathon engineering priority.
+A formal entity API requires registration, has rate limits, and adds a dependency that could fail during a live showcase. Keyword-based Google search is sufficient for the five demo companies and recovers gracefully via manual input. Formal entity resolution is the first roadmap engineering priority.
 
 ### Why a custom scoring rubric?
 
@@ -168,11 +168,11 @@ Predictable, explainable, and auditable output. Aligning each dimension to a rec
 
 ### Why Method B (backend-assembled evidence)?
 
-AI-generated citations risk hallucination. Backend-assembled evidence from NewsAPI returns real articles with real URLs that can be opened and verified. This is critical for a fact-checking product where source credibility is the core value proposition.
+AI-generated citations risk hallucination. Backend-assembled evidence from Serper News / Guardian returns real articles with real URLs that can be opened and verified. This is critical for a fact-checking product where source credibility is the core value proposition.
 
 ### Why two separate services (web-service + analysis-service)?
 
-Analysis jobs take 30–60 seconds. A synchronous API would time out. Separating concerns allows the web-service to return a job ID immediately while the analysis-service processes independently. Each service can also be scaled, restarted, or replaced without affecting the other — this is an intentional long-term maintainability decision, not just a hackathon workaround.
+Analysis jobs take 30–60 seconds. A synchronous API would time out. Separating concerns allows the web-service to return a job ID immediately while the analysis-service processes independently. Each service can also be scaled, restarted, or replaced without affecting the other — this is an intentional long-term maintainability decision, not a temporary workaround.
 
 ### Why retain AI discretion within evidence weight bands?
 
@@ -184,7 +184,7 @@ Zero-configuration deployment. The full schema is created from a single SQL file
 
 ---
 
-## Acceptance Definition for Demo Day
+## Acceptance Definition (v1 release)
 
 The MVP is deliverable when all of the following are true:
 

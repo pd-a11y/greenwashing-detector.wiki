@@ -66,11 +66,20 @@ These rules are passed in the system prompt. The AI assigns weights within the p
 
 Within each band, the AI assigns higher weight to items that more directly contradict or corroborate the specific claim being analysed.
 
+> **Post-AI composition (M5):** the model's assigned weight is consumed
+> downstream as the **relevance** component. `analyzer.py` then computes
+> `reliability` (kind base + Tier-1 outlet floor) and `recency` (from the
+> evidence date) deterministically, and the final stored weight is
+> `clamp_band(0.45·reliability + 0.20·recency + 0.35·relevance)`. The prompt
+> above is deliberately unchanged — the division of labour ("AI judges
+> relevance; engineering guarantees the floor and the band") lives entirely in
+> post-processing. Authoritative definition: wiki 10 · Weight Component Schema.
+
 ---
 
 ## CDP Data Handling
 
-CDP verified emissions data is currently a stub (post-hackathon integration). The stub string passed to the AI explicitly instructs the model not to penalise the Data Consistency dimension based on data absence alone:
+CDP verified emissions data is currently a stub (full integration on the roadmap). The stub string passed to the AI explicitly instructs the model not to penalise the Data Consistency dimension based on data absence alone:
 
 ```
 "CDP verified emissions data for {company_name} is not available in this analysis.

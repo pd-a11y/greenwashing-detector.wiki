@@ -2,7 +2,7 @@
 
 ## Overview
 
-This document defines the functional scope of GreenCheck. Requirements reflect the system as currently built, expanded from the initial hackathon brief to capture the full ESG analysis platform. Features are prioritised using MoSCoW to communicate delivery intent across the 48-hour window.
+This document defines the functional scope of GreenCheck. Requirements reflect the system as currently built, expanded from the initial product brief to capture the full ESG analysis platform. Features are prioritised using MoSCoW to communicate delivery intent for the v1 release.
 
 ---
 
@@ -149,8 +149,8 @@ This document defines the functional scope of GreenCheck. Requirements reflect t
 | Description | The analysis service queries external data sources to enrich AI scoring using real, live data |
 
 **Acceptance Criteria:**
-- NewsAPI queried with real company name for ESG-related articles (past 12 months)
-- CDP public database queried for carbon emissions records (stub; post-hackathon full integration)
+- Serper News queried with the real company name for ESG-related articles (Guardian tops up when Serper returns fewer than 3)
+- CDP public database queried for carbon emissions records (stub; full integration on the roadmap)
 - Results passed as structured evidence objects to the AI analyser (see FR-32)
 - Enrichment failure is non-blocking — analysis continues with available data
 - All enrichment uses the company name provided by the user; demo/placeholder company names must not be substituted
@@ -385,7 +385,7 @@ This document defines the functional scope of GreenCheck. Requirements reflect t
 - Table shows rank, company, ticker, sector, risk score, delta (▲/▼)
 - Sorted by risk score descending by default
 - "Analyse →" action per row triggers the analysis pipeline
-- "Add company" action visible (backend wiring deferred to post-hackathon)
+- "Add company" action visible (backend wiring on the roadmap)
 
 ---
 
@@ -552,8 +552,8 @@ This document defines the functional scope of GreenCheck. Requirements reflect t
 
 | Kind | Origin | Example |
 |------|--------|---------|
-| `News` | NewsAPI — articles matching company name + ESG keywords | Reuters, FT, Bloomberg articles |
-| `Database` | CDP public dataset (stub; full integration post-hackathon) | CDP emissions records |
+| `News` | Serper News + Guardian — articles matching company name + ESG keywords | Reuters, FT, Bloomberg, Guardian articles |
+| `Database` | CDP public dataset (stub; full integration on the roadmap) | CDP emissions records |
 | `Filing` | Regulatory databases referenced in news or CDP data | EU ETS, SBTi, ISCC records |
 | `Document` | Company self-disclosed materials found via scraper | Annual reports, sustainability PDFs |
 | `Linguistic` | NLP pass over scraped content by the AI model | Internal pattern analysis |
@@ -666,16 +666,16 @@ User input: "Shell" / "Shell plc" / "Royal Dutch Shell"
    → Scraper extracts first URL matching ESG keywords
    → Page content returned as analysis input
     ↓ Scrape fails
-4. NewsAPI search: "{user_input} greenwashing OR sustainability OR ESG"
+4. Serper News search: "{user_input} greenwashing OR sustainability OR ESG"
    → Article content used as partial analysis input
-    ↓ NewsAPI fails
+    ↓ News sources fail
 5. Manual input fallback (FR-04)
 ```
 
 **Known Limitations (by design):**
 - No formal company entity API (no ISIN lookup, no Bloomberg ticker resolution)
 - Ambiguous names (e.g. "Apple" as tech vs. apple as fruit) may retrieve incorrect content — mitigated by ESG keyword filtering
-- Non-English company names may return limited results from NewsAPI
+- Non-English company names may return limited results from the news APIs
 
 **Acceptance Criteria:**
 - [ ] "Shell", "Shell plc", and "Royal Dutch Shell" all return Shell-related content
@@ -714,7 +714,7 @@ User input: "Shell" / "Shell plc" / "Royal Dutch Shell"
 | Field | Detail |
 |-------|--------|
 | Priority | 🔴 Must Have |
-| Description | Every company analysis must be driven by real external data — scraped ESG content, NewsAPI evidence, and AI scoring. The Petrovera Global plc demo portfolio is a development-only fixture and must not be returned as the result for real company searches. |
+| Description | Every company analysis must be driven by real external data — scraped ESG content, Serper/Guardian news evidence, and AI scoring. The Petrovera Global plc demo portfolio is a development-only fixture and must not be returned as the result for real company searches. |
 
 **Rationale:**
 

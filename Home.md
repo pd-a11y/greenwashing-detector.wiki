@@ -1,6 +1,6 @@
 # GreenCheck — Project Wiki
 
-> ImagineHack 2026 · A Sustainable Tomorrow · Taylor's University · 19–21 June 2026
+> Evidence-weighted greenwashing risk analysis for corporate sustainability claims
 
 ---
 
@@ -35,7 +35,7 @@ GreenCheck is an AI-powered ESG fact-checking engine that cross-references corpo
 
 ### 🤖 AI & Evidence
 - [[08-Prompt-Design]] — Scoring rubric (TCFD/GRI/EU Taxonomy aligned), evidence weight rules, full system prompt, output schema
-- [[10-Evidence-Pipeline]] — Evidence lifecycle from NewsAPI → enricher → AI weight assignment → frontend
+- [[10-Evidence-Pipeline]] — Evidence lifecycle from Serper News / Guardian → enricher → AI weight assignment → frontend
 
 ### 🗺️ Scope
 - [[09-System-Scope]] — What is built, what is not, company name resolution behaviour, design decisions, demo acceptance criteria
@@ -65,7 +65,7 @@ GreenCheck is an AI-powered ESG fact-checking engine that cross-references corpo
 | Gemini API | Unavailable / quota exhausted | Auto-switch to Groq (Layer 2) |
 | All AIs fail | All providers exhausted | Pre-cached results — `local_cache.json` (Layer 3) |
 | Local cache | Company not found | Generic mock result — `USE_MOCK` path (Layer 3) |
-| NewsAPI | Rate limit / error | Empty evidence list; analysis continues |
+| Serper News / Guardian | Rate limit / error | Guardian tops up Serper shortfalls; if both fail: empty evidence list, analysis continues |
 | Playwright scraper | Anti-bot / timeout | Manual input fallback (FR-04) |
 | Supabase | Connection error | Local cache for reads; in-memory for writes |
 
@@ -105,7 +105,7 @@ npm run dev
 
 ---
 
-## Pre-Demo Checklist
+## Pre-Showcase Checklist
 
 - [ ] Vercel frontend deployed and publicly accessible
 - [ ] Railway backend (port 8000) deployed and responding
